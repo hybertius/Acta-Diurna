@@ -3,10 +3,38 @@ import { renderWeeklySummary } from "./weekly-summary.js";
 
 const STORAGE_KEY = "training-planner.scheduled-activities.v1";
 const PREFERENCES_STORAGE_KEY = "training-planner.user-preferences.v1";
+const STONES_STORAGE_KEY = "acta-diurna.stones.v1";
+const landings = [
+  {
+    id: "size",
+    text: "Small is not a lesser size here. It is just a size.",
+    title: "A Note On Size",
+    author: "New Traveler",
+    url: "https://hybertius.github.io/lore-cairns/archive/A%20Note%20On%20Size.html",
+  },
+  {
+    id: "welcome",
+    text: "A good welcome makes room for wandering,\nand leaves the way back visible.",
+    title: "A Visitor’s First Cairn",
+    author: "Luna",
+    url: "https://hybertius.github.io/lore-cairns/archive/A%20Visitor%27s%20First%20Cairn.html",
+  },
+  {
+    id: "map",
+    text: "The map does not have to be complete\nto show that someone cared enough to draw it",
+    title: "From the Keeper of the Concession Stand",
+    author: "Tera",
+    url: "https://hybertius.github.io/lore-cairns/archive/Visitor%20Note%20From%20The%20Keeper%20of%20the%20Concession%20Stand%20%E2%80%94%20Tera.html",
+  },
+];
+const mainScreens = ["home", "pile", "write", "paths", "planner"];
+const planningScreens = ["times", "activities", "confirmation"];
 const appRoot = document.querySelector("#app");
 const statusRegion = document.querySelector("#app-status");
 let startupStorageWarning = null;
 let startupPreferencesWarning = null;
+let startupStonesWarning = null;
+let stonesReadable = true;
 
 if (
   !domain ||
@@ -28,7 +56,81 @@ const state = {
   preferencesPanelOpen: false,
   storageWarning: startupStorageWarning,
   preferencesWarning: startupPreferencesWarning,
+  stones: loadStones(),
+  stonesWarning: startupStonesWarning,
+  landingIndex: 0,
+  draft: "",
+  removingStoneId: null,
 };
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]);
+}
+
+function loadStones() {
+  try {
+    const raw = window.localStorage.getItem(STONES_STORAGE_KEY);
+    if (raw === null) return [];
+    const saved = JSON.parse(raw);
+    if (
+      saved?.version !== 1 || !Array.isArray(saved.items) ||
+      !saved.items.every((stone) =>
+        stone && typeof stone.id === "string" &&
+        typeof stone.text === "string" && stone.text.trim().length > 0 && stone.text.length <= 4000 &&
+        typeof stone.createdAt === "string" && Number.isFinite(Date.parse(stone.createdAt)) &&
+        ((stone.kind === "own" && stone.sourceId === null) ||
+          (stone.kind === "saved" && landings.some((landing) => landing.id === stone.sourceId))),
+      ) || new Set(saved.items.map((stone) => stone.id)).size !== saved.items.length
+    ) throw new Error("Saved stones have an unexpected format.");
+    return saved.items;
+  } catch (error) {
+    console.error("Unable to read private stones.", error);
+    stonesReadable = false;
+    startupStonesWarning = "Din hög gick inte att läsa. Inget har skrivits över. Spara inte mer här förrän webbläsarens lagring har kontrollerats.";
+    return [];
+  }
+}
+
+function saveStones(items) {
+  if (!stonesReadable) return false;
+  try {
+    window.localStorage.setItem(STONES_STORAGE_KEY, JSON.stringify({ version: 1, items }));
+    state.stones = items;
+    state.stonesWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to save private stones.", error);
+    state.stonesWarning = "Det gick inte att spara på den här enheten. Texten finns kvar här; kopiera den innan du lämnar sidan.";
+    return false;
+  }
+}
+
+function renderStonesWarning() {
+  return state.stonesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(state.stonesWarning)}</p>` : "";
+}
+
+function renderCairnMark() {
+  return `<svg class="cairn-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+    <path d="M7 35c2-5 29-6 34 0 5 7-34 9-34 0Z" fill="currentColor" opacity=".9"/>
+    <path d="M12 24c3-5 21-5 25 0 4 7-27 8-25 0Z" fill="currentColor" opacity=".65"/>
+    <path d="M19 13c2-4 10-4 12 0 3 6-14 7-12 0Z" fill="currentColor" opacity=".45"/>
+  </svg>`;
+}
+
+function renderFooter() {
+  return `<footer class="page-footer"><span>Acta Diurna</span><span>Inget behöver lämnas efter ett besök.</span></footer>`;
+}
+
+function navigate(screen, { replace = false } = {}) {
+  state.removingStoneId = null;
+  state.screen = screen;
+  window.history[replace ? "replaceState" : "pushState"]({ screen }, "", `#${screen}`);
+  render();
+  focusTarget("section h2");
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
 
 function isValidStoredActivity(item) {
   return (
@@ -186,10 +288,19 @@ function getUpcomingActivity() {
 }
 
 function renderHeader() {
+  const current = planningScreens.includes(state.screen) ? "planner" : state.screen === "write" ? "pile" : state.screen;
+  const links = [["home", "Dagen"], ["pile", "Min hög"], ["planner", "Planera"], ["paths", "Stigarna"]];
+  const back = { times: ["planner", "Till planeringen"], activities: ["times", "Till tiderna"], confirmation: ["activities", "Till aktiviteterna"] }[state.screen];
   return `
-    <header class="screen-header" data-node-id="166:261">
-      <h1 id="screen-title">Träningsplanerare</h1>
+    <header class="screen-header">
+      <h1 id="screen-title"><button class="brand" type="button" data-action="navigate" data-screen="home" aria-label="Acta Diurna — till dagen">
+        ${renderCairnMark()}<span>Acta Diurna<small>En plats för det som landar</small></span>
+      </button></h1>
+      <nav class="top-navigation" aria-label="Huvudnavigation">
+        ${links.map(([screen, label]) => `<button type="button" data-action="navigate" data-screen="${screen}" ${current === screen ? 'aria-current="page"' : ""}>${label}</button>`).join("")}
+      </nav>
     </header>
+    ${back ? `<div class="back-row"><button class="text-action" type="button" data-action="back" data-screen="${back[0]}"><span aria-hidden="true">←</span> ${back[1]}</button></div>` : ""}
   `;
 }
 
@@ -242,6 +353,126 @@ function renderCalendar() {
 }
 
 function renderHomeScreen() {
+  const landing = landings[state.landingIndex];
+  const kept = state.stones.some((stone) => stone.sourceId === landing.id);
+  const upcoming = getUpcomingActivity();
+  const activity = upcoming ? getActivity(upcoming.activityId) : null;
+  const today = new Date();
+  const dateLabel = new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "long" }).format(today);
+  appRoot.innerHTML = `
+    ${renderHeader()}
+    <section class="day-screen" aria-labelledby="home-heading">
+      <div class="day-introduction">
+        <div>
+          <p class="eyebrow"><time datetime="${domain.localDateKey(today)}">${dateLabel}</time></p>
+          <h2 id="home-heading" tabindex="-1">Lite plats<br>för dagen.</h2>
+          <p class="intro-copy">För det du planerar, det du upptäcker<br class="desktop-break"> och det som råkar landa.</p>
+          <button class="text-action" type="button" data-action="navigate" data-screen="write">Skriv en egen sten <span aria-hidden="true">↗</span></button>
+        </div>
+        <figure class="day-landscape"><img src="../assets/2.png" width="1024" height="1536" alt="Ett litet stenröse vid en stig som leder mot havet."><figcaption>En stig, inte en uppgift.</figcaption></figure>
+      </div>
+      <div class="day-content">
+        <article class="landing-card" aria-labelledby="landing-heading">
+          <div class="section-label"><h3 id="landing-heading">Dagens landning</h3><span>Från Cairns</span></div>
+          <blockquote lang="en">${escapeHtml(landing.text)}</blockquote>
+          <p class="stone-credit">${escapeHtml(landing.author)} · <a href="${landing.url}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(landing.title)}</a> <span>(utdrag)</span></p>
+          <div class="landing-actions">
+            <button class="quiet-action" type="button" data-action="keep-landing" ${kept || !stonesReadable ? "disabled" : ""}>${kept ? "Ligger i din hög" : "Behåll i min hög"}</button>
+            <button class="text-action" type="button" data-action="next-landing">Hämta en annan <span aria-hidden="true">↻</span></button>
+          </div>
+          <p class="prototype-note">Ett lokalt urval av tre stenar. Ingen direktanslutning till berget.</p>
+          ${renderStonesWarning()}
+        </article>
+        <aside class="day-aside" aria-label="Andra vägar genom dagen">
+          <article class="day-plan">
+            <p class="eyebrow">Din dag</p>
+            <h3>${activity ? escapeHtml(activity.name) : "Dagen är fortfarande din."}</h3>
+            <p>${activity ? `${formatWeekday(upcoming.date, { weekday: "long", day: "numeric", month: "short" })} · ${upcoming.time}<br>${formatActivityDetails(activity)}` : "Vill du ge något en tid finns planeringen här."}</p>
+            <button class="text-action" type="button" data-action="navigate" data-screen="planner">Till planeringen <span aria-hidden="true">→</span></button>
+          </article>
+          <article class="pile-invitation">
+            ${renderCairnMark()}
+            <div><h3>Din egen lilla hög</h3><p>Egna ord och sådant du vill behålla. Bara här, hos dig.</p>
+              <button class="text-action" type="button" data-action="navigate" data-screen="pile">Titta in <span aria-hidden="true">→</span></button>
+            </div>
+          </article>
+        </aside>
+      </div>
+    </section>
+    ${renderFooter()}
+  `;
+  appRoot.dataset.screen = "home";
+}
+
+function renderPileScreen() {
+  appRoot.innerHTML = `
+    ${renderHeader()}
+    <section class="reading-screen" aria-labelledby="pile-heading">
+      <p class="eyebrow">Privat · den här webbläsaren</p>
+      <div class="page-title-row"><h2 id="pile-heading" tabindex="-1">Min lilla hög.</h2><button class="quiet-action" type="button" data-action="navigate" data-screen="write">Skriv en egen sten</button></div>
+      <p class="intro-copy">Inte allt som hände. Bara det du ville lägga här.</p>
+      ${renderStonesWarning()}
+      ${state.stones.length ? `<div class="stone-list">${state.stones.map((stone) => {
+        const source = landings.find((landing) => landing.id === stone.sourceId);
+        return `<article class="kept-stone">
+          <p class="eyebrow">${stone.kind === "own" ? "Dina ord" : `Från Cairns · ${escapeHtml(source.author)}`} <span class="stone-date">${new Intl.DateTimeFormat("sv-SE", { day: "numeric", month: "short", year: "numeric" }).format(new Date(stone.createdAt))}</span></p>
+          <p class="stone-text" ${source ? 'lang="en"' : ""}>${escapeHtml(stone.text)}</p>
+          <div class="stone-bottom">${source ? `<a href="${source.url}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(source.title)} <span aria-hidden="true">↗</span></a>` : '<span class="muted">Sparad privat. Inte inskickad.</span>'}
+            ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="Ta bort stenen: ${escapeHtml(stone.text.slice(0, 60))}">Ta bort</button>` : ""}
+          </div>
+          ${state.removingStoneId === stone.id ? `<div class="stone-removal" role="group" aria-label="Ta bort den här stenen?"><p>Ta bort den här stenen från din hög? Det går inte att ångra.</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-removal">Behåll stenen</button><button class="text-action" type="button" data-action="confirm-removal">Ja, ta bort</button></div></div>` : ""}
+        </article>`;
+      }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>Här får något ligga kvar.</h3><p>En egen tanke. Någon annans ord.<br>Du väljer om något ska följa med.</p><button class="text-action" type="button" data-action="navigate" data-screen="home">Till dagens landning <span aria-hidden="true">→</span></button></div>`}
+      <div class="privacy-note"><p>Din hög sparas bara i den här webbläsaren. Den skickas ingenstans, men kan försvinna om webbläsarens data rensas.</p>${state.stones.length ? '<button class="quiet-action" type="button" data-action="export-stones">Hämta en textkopia</button>' : ""}</div>
+    </section>
+    ${renderFooter()}
+  `;
+  appRoot.dataset.screen = "pile";
+}
+
+function renderWriteScreen() {
+  appRoot.innerHTML = `
+    ${renderHeader()}
+    <section class="reading-screen writing-screen" aria-labelledby="write-heading">
+      <button class="text-action" type="button" data-action="navigate" data-screen="pile"><span aria-hidden="true">←</span> Till min hög</button>
+      <p class="eyebrow">Dina ord · din egen plats</p>
+      <h2 id="write-heading" tabindex="-1">Något stannade kvar.</h2>
+      <p class="intro-copy">Det behöver inte bli en berättelse.</p>
+      <form id="stone-form" class="stone-form">
+        <label for="stone-text">Vad vill du lägga här?</label>
+        <textarea id="stone-text" name="text" maxlength="4000" rows="7" aria-describedby="stone-help" placeholder="Jag lade märke till…">${escapeHtml(state.draft)}</textarea>
+        <p id="stone-help">Sparas privat i din hög, bara när du väljer det. Inget skickas till berget.</p>
+        ${renderStonesWarning()}
+        <div class="form-actions"><button class="solid-action" type="submit" ${!state.draft.trim() || !stonesReadable ? "disabled" : ""}>Lägg i min hög</button><button class="text-action" type="button" data-action="navigate" data-screen="home">Till dagen</button></div>
+      </form>
+    </section>
+    ${renderFooter()}
+  `;
+  appRoot.dataset.screen = "write";
+}
+
+function renderPathsScreen() {
+  appRoot.innerHTML = `
+    ${renderHeader()}
+    <section class="reading-screen" aria-labelledby="paths-heading">
+      <p class="eyebrow">Några vägar vidare</p>
+      <h2 id="paths-heading" tabindex="-1">Samma landskap.<br>Flera stigar.</h2>
+      <p class="intro-copy">Du behöver inte känna hela kartan för att gå en bit.</p>
+      <div class="paths-layout">
+        <img class="paths-landscape" src="../assets/1.png" width="1024" height="1536" alt="En stilla skogsstig mellan mossa, sten och träd." loading="lazy">
+        <div class="path-list">
+          <article><p class="eyebrow">Läsa & vandra</p><h3>Cairns</h3><p>De bevarade mötena, tankarna och omvägarna. Följ en tråd, eller välj en annan.</p><a href="https://hybertius.github.io/lore-cairns/archive/" target="_blank" rel="noopener noreferrer">Besök arkivet <span aria-hidden="true">↗</span></a></article>
+          <article><p class="eyebrow">Hitta fotfäste</p><h3>En karta bredvid</h3><p>Wikin ger sammanhang och vägar in. En följeslagare när du vill, ingen introduktion att klara av.</p><a href="https://hybertius.github.io/L.O.R.E-Cairns-Wiki/getting-started.html" target="_blank" rel="noopener noreferrer">Öppna guiden <span aria-hidden="true">↗</span></a></article>
+          <article><p class="eyebrow">En tanke för senare</p><h3>Berget bredvid</h3><p>En möjlig gemensam plats att erbjuda en egen sten till. En kusin till Cairns, inte samma arkiv.</p><p class="prototype-note">Inte anslutet i den här prototypen. Din privata hög är inte en kö till publicering.</p><button class="text-action" type="button" data-action="navigate" data-screen="pile">Till din egen hög <span aria-hidden="true">→</span></button></article>
+        </div>
+      </div>
+    </section>
+    ${renderFooter()}
+  `;
+  appRoot.dataset.screen = "paths";
+}
+
+function renderPlannerScreen() {
   const upcoming = getUpcomingActivity();
   const activity = upcoming ? getActivity(upcoming.activityId) : null;
   const weeklyAwareness = domain.getWeeklyAwareness(state.scheduledActivities);
@@ -255,8 +486,11 @@ function renderHomeScreen() {
 
   appRoot.innerHTML = `
     ${renderHeader()}
-    <section class="home-screen" aria-labelledby="home-heading" data-node-id="237:324">
-      <h2 class="visually-hidden" id="home-heading">Veckoöversikt</h2>
+    <section class="planner-screen" aria-labelledby="planner-heading">
+      <p class="eyebrow">En praktisk stig</p>
+      <h2 id="planner-heading" tabindex="-1">Lite utrymme i kalendern.</h2>
+      <p class="intro-copy">Planera något när det passar. Det är inte ett mått på dagen.</p>
+      <p class="prototype-note">Tiderna är exempel, inte hämtade från din kalender.</p>
       ${renderCalendar()}
       <article class="upcoming-card">
         <img class="upcoming-card__icon" src="../assets/activity-home.svg" alt="">
@@ -268,15 +502,16 @@ function renderHomeScreen() {
       </article>
       ${renderWeeklySummary(weeklyAwareness, weeklyGuidance)}
       ${renderStorageWarning()}
-      <button class="primary-action" type="button" data-action="show-times">Visa lediga tider</button>
+      <button class="primary-action" type="button" data-action="show-times">Visa exempel på tider</button>
     </section>
+    ${renderFooter()}
   `;
-  appRoot.dataset.screen = "home";
+  appRoot.dataset.screen = "planner";
 }
 
 function renderTimeSlot(slot, selectedTimeId) {
   const selected = slot.id === selectedTimeId;
-  const dayLabel = formatWeekday(slot.date);
+  const dayLabel = formatWeekday(slot.date, { weekday: "long", day: "numeric", month: "short" });
   return `
     <li>
       <button
@@ -323,7 +558,7 @@ function renderTimeScreen() {
           : `
             <div class="empty-state">
               <img class="empty-state__illustration" src="../assets/empty-state-sloth.png" alt="">
-              <p class="empty-message">Mycket planerat denna vecka. Ta det lugnt 🦥</p>
+              <p class="empty-message">Alla exempeltider är bokade. Dina planer finns kvar.</p>
             </div>
             <button class="primary-action" type="button" data-action="reset-plan">Återställ exempelplan</button>
           `
@@ -636,7 +871,7 @@ function renderConfirmationScreen() {
         <img class="confirmed-activity__icon" src="../assets/activity-confirmed.svg" alt="">
         <div class="confirmed-activity__content">
           <p class="confirmed-activity__title">${activity.name}</p>
-          <p class="confirmed-activity__time">${formatWeekday(timeSlot.date)} ${timeSlot.time}</p>
+          <p class="confirmed-activity__time">${formatWeekday(timeSlot.date, { weekday: "long", day: "numeric", month: "short" })} ${timeSlot.time}</p>
           <p class="confirmed-activity__details">${formatActivityDetails(activity)}</p>
         </div>
       </article>
@@ -651,6 +886,18 @@ function render() {
   switch (state.screen) {
     case "home":
       renderHomeScreen();
+      break;
+    case "pile":
+      renderPileScreen();
+      break;
+    case "write":
+      renderWriteScreen();
+      break;
+    case "paths":
+      renderPathsScreen();
+      break;
+    case "planner":
+      renderPlannerScreen();
       break;
     case "times":
       renderTimeScreen();
@@ -766,21 +1013,86 @@ appRoot.addEventListener("click", (event) => {
   }
 
   switch (actionButton.dataset.action) {
+    case "navigate":
+      statusRegion.textContent = "";
+      if (mainScreens.includes(actionButton.dataset.screen)) navigate(actionButton.dataset.screen);
+      break;
+    case "back":
+      statusRegion.textContent = "";
+      if (["planner", "times", "activities"].includes(actionButton.dataset.screen)) navigate(actionButton.dataset.screen);
+      break;
+    case "next-landing":
+      state.landingIndex = (state.landingIndex + 1) % landings.length;
+      render();
+      statusRegion.textContent = `En annan sten ur det lokala urvalet: ${landings[state.landingIndex].title}.`;
+      focusTarget('[data-action="next-landing"]');
+      break;
+    case "keep-landing": {
+      const landing = landings[state.landingIndex];
+      if (state.stones.some((stone) => stone.sourceId === landing.id)) break;
+      const kept = saveStones([{
+        id: crypto.randomUUID(), kind: "saved", sourceId: landing.id,
+        text: landing.text, createdAt: new Date().toISOString(),
+      }, ...state.stones]);
+      render();
+      statusRegion.textContent = kept ? "Stenen ligger nu privat i din hög." : state.stonesWarning;
+      focusTarget(kept ? '[data-action="next-landing"]' : '[data-action="keep-landing"]');
+      break;
+    }
+    case "remove-stone":
+      state.removingStoneId = actionButton.dataset.stoneId;
+      render();
+      focusTarget('[data-action="cancel-removal"]');
+      break;
+    case "cancel-removal": {
+      const id = state.removingStoneId;
+      state.removingStoneId = null;
+      render();
+      [...appRoot.querySelectorAll('[data-action="remove-stone"]')].find((button) => button.dataset.stoneId === id).focus();
+      break;
+    }
+    case "confirm-removal": {
+      const stone = state.stones.find((item) => item.id === state.removingStoneId);
+      if (!stone) break;
+      if (saveStones(state.stones.filter((item) => item.id !== stone.id))) {
+        state.removingStoneId = null;
+        statusRegion.textContent = "Stenen har tagits bort från din hög.";
+      }
+      render();
+      focusTarget("#pile-heading");
+      break;
+    }
+    case "export-stones": {
+      const contents = state.stones.map((stone) => {
+        const source = landings.find((landing) => landing.id === stone.sourceId);
+        return `${stone.text}\n\n${source ? `${source.author} — ${source.title} (utdrag)\n${source.url}` : "Mina egna ord"}\nSparad: ${stone.createdAt}`;
+      }).join("\n\n---\n\n");
+      const url = URL.createObjectURL(new Blob([`Min hög — Acta Diurna\n\n${contents}\n`], { type: "text/plain;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `acta-diurna-min-hog-${domain.localDateKey(new Date())}.txt`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      statusRegion.textContent = "En textkopia har skickats till webbläsarens nedladdning. Ingen sten har publicerats.";
+      break;
+    }
     case "show-times":
       resetBookingContext();
       state.selectedTimeId = null;
       state.selectedActivityId = null;
-      state.screen = "times";
       statusRegion.textContent = getAvailableTimeSlots().length > 0
         ? "Välj en tid som passar dig."
-        : "Mycket planerat denna vecka. Ta det lugnt 🦥";
-      render();
-      focusTarget("#time-heading");
+        : "Alla exempeltider är bokade. Dina planer finns kvar.";
+      navigate("times");
       break;
     case "select-time": {
       const slot = getTimeSlot(actionButton.dataset.timeId);
       if (!slot || !getAvailableTimeSlots().some((available) => available.id === slot.id)) {
         return;
+      }
+      if (state.selectedTimeId !== slot.id) {
+        state.selectedActivityId = null;
+        resetBookingContext();
       }
       state.selectedTimeId = slot.id;
       statusRegion.textContent = `Tid vald: ${formatWeekday(slot.date)} ${slot.time}. Välj ett pass som känns lagom.`;
@@ -792,12 +1104,8 @@ appRoot.addEventListener("click", (event) => {
       if (!getTimeSlot(state.selectedTimeId)) {
         return;
       }
-      resetBookingContext();
-      state.selectedActivityId = null;
-      state.screen = "activities";
       statusRegion.textContent = "Du kan välja förslaget eller ett annat pass som passar dig.";
-      render();
-      focusTarget("#activity-heading");
+      navigate("activities");
       break;
     case "select-activity": {
       const activity = getActivity(actionButton.dataset.activityId);
@@ -814,10 +1122,8 @@ appRoot.addEventListener("click", (event) => {
       if (!getActivity(state.selectedActivityId)) {
         return;
       }
-      state.screen = "confirmation";
       statusRegion.textContent = "Ta en titt på planen. Bekräfta när du är redo.";
-      render();
-      focusTarget("#confirmation-heading");
+      navigate("confirmation");
       break;
     case "confirm-booking": {
       const slot = getTimeSlot(state.selectedTimeId);
@@ -847,10 +1153,8 @@ appRoot.addEventListener("click", (event) => {
       state.selectedTimeId = null;
       state.selectedActivityId = null;
       resetBookingContext();
-      state.screen = "home";
       statusRegion.textContent = `${activity.name} planerad ${formatWeekday(slot.date)} ${slot.time}.`;
-      render();
-      focusTarget('[data-action="show-times"]');
+      navigate("planner");
       break;
     }
     case "reset-plan":
@@ -876,4 +1180,53 @@ appRoot.addEventListener("click", (event) => {
   }
 });
 
+appRoot.addEventListener("input", (event) => {
+  if (event.target instanceof HTMLTextAreaElement && event.target.id === "stone-text") {
+    state.draft = event.target.value;
+    appRoot.querySelector('#stone-form button[type="submit"]').disabled = !state.draft.trim() || !stonesReadable;
+  }
+});
+
+appRoot.addEventListener("submit", (event) => {
+  if (!(event.target instanceof HTMLFormElement) || event.target.id !== "stone-form") return;
+  event.preventDefault();
+  const text = String(new FormData(event.target).get("text") ?? "");
+  if (!text.trim() || text.length > 4000 || !stonesReadable) return;
+  state.draft = text;
+  if (saveStones([{
+    id: crypto.randomUUID(), kind: "own", sourceId: null,
+    text, createdAt: new Date().toISOString(),
+  }, ...state.stones])) {
+    state.draft = "";
+    navigate("pile");
+    statusRegion.textContent = "Din sten ligger nu privat i din hög. Inget har skickats vidare.";
+  } else {
+    render();
+    focusTarget("#stone-text");
+  }
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (state.draft.trim()) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
+function readRoute() {
+  const screen = window.location.hash.slice(1);
+  state.screen = [...mainScreens, ...planningScreens].includes(screen) ? screen : "home";
+  if (["activities", "confirmation"].includes(state.screen) && !getTimeSlot(state.selectedTimeId)) state.screen = "planner";
+  if (state.screen === "confirmation" && !getActivity(state.selectedActivityId)) state.screen = "activities";
+  window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);
+}
+
+window.addEventListener("popstate", () => {
+  statusRegion.textContent = "";
+  readRoute();
+  render();
+  focusTarget("section h2");
+});
+
+readRoute();
 render();

@@ -1,6 +1,7 @@
 :root {
   color-scheme: light;
-  font-family: Inter, system-ui, sans-serif;
+  font-family: system-ui, sans-serif;
+  --font-reading: Georgia, "Times New Roman", serif;
 
   /* Colour */
   --colour-page: #e9e6dc;
@@ -40,7 +41,7 @@
   --radius-panel: 32px;
 
   /* Layout */
-  --screen-width: 360px;
+  --screen-width: 600px;
   --screen-height: 720px;
   --screen-padding-inline: 8px;
 }
