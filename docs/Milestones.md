@@ -1,4 +1,30 @@
-# Milestone 4 - Weekly Guidance
+# Milestones
+
+## Current checkpoint — 2026-12-08
+
+The Cairns-facing home, private pile, writing surface and archive paths are
+implemented. Planning is an optional neighbouring screen, not the entrance or
+a measure of participation. The earlier planner milestones below retain their
+history; their original "Home" integration now lives in **Planera**.
+
+The reliability pass preserves the existing storage formats and adds:
+
+- Locked read-modify-write saves for stones and bookings across tabs.
+- Duplicate-excerpt protection and safe deletion without resurrecting old data.
+- Visible conflicts for competing bookings and stale reset confirmations.
+- Fresh sample times and a final time check inside the save lock.
+- Cross-tab and return-to-page refresh without replacing an active draft.
+- Dependency-free regression tests and isolated browser verification.
+
+Run `node --test tests/reliability.test.mjs`; see the README for browser
+requirements and the known-quirks record for verification scope and remaining
+limits. No public sharing, accounts, notifications or live calendar were added.
+
+The proposed next product pass is English-first localisation, with attributed
+source material kept separate from interface copy. Plan flexibility remains a
+separate planned capability, not a prerequisite for that language work.
+
+## Milestone 4 - Weekly Guidance
 
 Milestone 4 separates weekly awareness into small, independently verifiable
 layers. The planner can gain meaning and presentation without combining facts,
@@ -91,7 +117,11 @@ The summary:
 
 ## Milestone 4E - Weekly transition verification
 
-Status: pending.
+Status: verified, 2026-12-08.
+
+Regression tests cover the cases below. Isolated browser checks also exercised
+booking and back navigation, Sunday-to-Monday refresh, an expired selection,
+and the principal screens at 320 and 375 pixels.
 
 Purpose: verify the summary remains factual as dates and stored data change.
 
@@ -105,14 +135,14 @@ Check:
 
 ## Milestone 5 - In-flow Back Navigation
 
-Status: pending.
+Status: implemented in the Cairns-front iteration; rechecked 2026-12-08.
 
 Purpose: let the user move back one step in the unconfirmed booking flow using
 a back-arrow button in the upper-left corner.
 
 The back destinations are:
 
-- Available times to Home
+- Available times to Planera
 - Choose activity to available times
 - Confirmation to choose activity
 
@@ -180,11 +210,11 @@ and machine-learning recommendations remain separate product decisions.
 
 ## Dependency flow
 
-The dependency order is 4A facts, 4B meaning, 4C presentation, and 4D Home
-integration, followed by 4E verification. Milestone 5 adds in-flow back
-navigation, Milestone 6 adds controlled plan changes, and Milestone 7 makes
-English consistent across the interface before Milestone 8 considers external
-integration.
+The original planner sequence was 4A facts, 4B meaning, 4C presentation and
+4D Home integration, followed by 4E verification and Milestone 5 back
+navigation. Those layers now sit within the Cairns-front structure. The
+current checkpoint above proposes Milestone 7 language work next; Milestone 6
+plan flexibility remains separate. External integration is still undecided.
 
 This preserves the useful separation of:
 

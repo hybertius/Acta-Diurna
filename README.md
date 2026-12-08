@@ -49,6 +49,25 @@ An unsaved draft survives navigation within the open app, not a page reload.
 Available times and activities are sample data. Local storage is not a promise
 that the application itself can be reloaded offline.
 
+## Reliability checks
+
+Run `node --test tests/reliability.test.mjs` with Node.js 24. No dependency
+installation is needed. The tests execute the application logic in isolated
+browser-like contexts sharing storage and a lock queue; actual browser checks
+are still needed for rendering, keyboard focus and native cross-tab events.
+
+Private stones and bookings are updated under same-origin Web Locks, using the
+existing storage keys and formats. Use a browser with Web Locks on HTTPS or
+localhost; if locking is unavailable, saves stop with a warning rather than
+risk overwriting another tab. Reload older open tabs after updating the app so
+all writers use this protection. Preferences remain last-write-wins.
+
+Open tabs refresh the pile and plan on storage changes and when returning to
+the page. Sample times are recalculated as time passes, with a final check
+inside the save lock. This remains a finite sample pool, not a live calendar.
+Invalid stored collections are left untouched, and failed note saves preserve
+the draft. These protections are not a backup; keep a text export when useful.
+
 ## Planning documents
 
 Start with [Acta Diurna — a front for the Cairns](<docs/Acta Diurna - Cairns front.md>)

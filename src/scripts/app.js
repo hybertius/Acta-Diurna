@@ -45,8 +45,8 @@ if (
 }
 
 const { activityGroups } = domain;
-const timeSlots = domain.createTimeSlots();
 const state = {
+  saving: false,
   screen: "home",
   selectedTimeId: null,
   selectedActivityId: null,
@@ -62,6 +62,7 @@ const state = {
   draft: "",
   removingStoneId: null,
 };
+let renderedTimeContext = "";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -69,22 +70,51 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function readStoredItems(key, validateItem, identity) {
+  const raw = window.localStorage.getItem(key);
+  if (raw === null) return [];
+  const saved = JSON.parse(raw);
+  if (
+    saved?.version !== 1 || !Array.isArray(saved.items) ||
+    !saved.items.every(validateItem) ||
+    new Set(saved.items.map((item) => item[identity])).size !== saved.items.length
+  ) throw new Error("Saved data has an unexpected format.");
+  return saved.items;
+}
+
+async function updateStoredItems(key, validateItem, identity, update) {
+  state.saving = true;
+  appRoot.inert = true;
+  appRoot.setAttribute("aria-busy", "true");
+  try {
+    if (!navigator.locks) throw new Error("storage-lock-unavailable");
+    return await navigator.locks.request(key, { mode: "exclusive" }, () => {
+      // Read and write under the same lock; a fresh read alone still races other tabs.
+      const current = readStoredItems(key, validateItem, identity);
+      const items = update(current);
+      if (items !== current) {
+        window.localStorage.setItem(key, JSON.stringify({ version: 1, items }));
+      }
+      return items;
+    });
+  } finally {
+    state.saving = false;
+    appRoot.inert = false;
+    appRoot.removeAttribute("aria-busy");
+  }
+}
+
+function isValidStoredStone(stone) {
+  return stone && typeof stone.id === "string" &&
+    typeof stone.text === "string" && stone.text.trim().length > 0 && stone.text.length <= 4000 &&
+    typeof stone.createdAt === "string" && Number.isFinite(Date.parse(stone.createdAt)) &&
+    ((stone.kind === "own" && stone.sourceId === null) ||
+      (stone.kind === "saved" && landings.some((landing) => landing.id === stone.sourceId)));
+}
+
 function loadStones() {
   try {
-    const raw = window.localStorage.getItem(STONES_STORAGE_KEY);
-    if (raw === null) return [];
-    const saved = JSON.parse(raw);
-    if (
-      saved?.version !== 1 || !Array.isArray(saved.items) ||
-      !saved.items.every((stone) =>
-        stone && typeof stone.id === "string" &&
-        typeof stone.text === "string" && stone.text.trim().length > 0 && stone.text.length <= 4000 &&
-        typeof stone.createdAt === "string" && Number.isFinite(Date.parse(stone.createdAt)) &&
-        ((stone.kind === "own" && stone.sourceId === null) ||
-          (stone.kind === "saved" && landings.some((landing) => landing.id === stone.sourceId))),
-      ) || new Set(saved.items.map((stone) => stone.id)).size !== saved.items.length
-    ) throw new Error("Saved stones have an unexpected format.");
-    return saved.items;
+    return readStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id");
   } catch (error) {
     console.error("Unable to read private stones.", error);
     stonesReadable = false;
@@ -93,22 +123,23 @@ function loadStones() {
   }
 }
 
-function saveStones(items) {
-  if (!stonesReadable) return false;
+async function saveStones(update) {
   try {
-    window.localStorage.setItem(STONES_STORAGE_KEY, JSON.stringify({ version: 1, items }));
-    state.stones = items;
+    state.stones = await updateStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id", update);
+    stonesReadable = true;
     state.stonesWarning = null;
     return true;
   } catch (error) {
     console.error("Unable to save private stones.", error);
-    state.stonesWarning = "Det gick inte att spara på den här enheten. Texten finns kvar här; kopiera den innan du lämnar sidan.";
+    state.stonesWarning = error.message === "storage-lock-unavailable"
+      ? "Säker sparning kräver en webbläsare med Web Locks via HTTPS eller localhost. Texten finns kvar här; kopiera den innan du lämnar sidan."
+      : "Det gick inte att läsa eller spara din hög. Inget har skrivits över. Texten finns kvar här; kopiera den innan du lämnar sidan.";
     return false;
   }
 }
 
 function renderStonesWarning() {
-  return state.stonesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(state.stonesWarning)}</p>` : "";
+  return `<div data-stones-warning>${state.stonesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(state.stonesWarning)}</p>` : ""}</div>`;
 }
 
 function renderCairnMark() {
@@ -124,6 +155,7 @@ function renderFooter() {
 }
 
 function navigate(screen, { replace = false } = {}) {
+  refreshStoredState();
   state.removingStoneId = null;
   state.screen = screen;
   window.history[replace ? "replaceState" : "pushState"]({ screen }, "", `#${screen}`);
@@ -138,8 +170,9 @@ function isValidStoredActivity(item) {
     typeof item === "object" &&
     typeof item.date === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(item.date) &&
+    domain.localDateKey(domain.dateFromKey(item.date)) === item.date &&
     typeof item.time === "string" &&
-    /^\d{2}:\d{2}$/.test(item.time) &&
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.time) &&
     item.slotId === `${item.date}|${item.time}` &&
     domain.getActivity(item.activityId) !== null
   );
@@ -147,24 +180,10 @@ function isValidStoredActivity(item) {
 
 function loadScheduledActivities() {
   try {
-    const savedValue = window.localStorage.getItem(STORAGE_KEY);
-    if (savedValue === null) {
-      return [];
-    }
-
-    const parsedValue = JSON.parse(savedValue);
-    if (
-      parsedValue.version !== 1 ||
-      !Array.isArray(parsedValue.items) ||
-      !parsedValue.items.every(isValidStoredActivity)
-    ) {
-      throw new Error("Saved activity data has an unexpected format.");
-    }
-
-    return parsedValue.items;
+    return readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
   } catch (error) {
     console.error("Unable to load saved activities.", error);
-    startupStorageWarning = "Det gick inte att läsa sparad planering. En ny bokning kan ersätta tidigare uppgifter.";
+    startupStorageWarning = "Det gick inte att läsa sparad planering. Inget skrivs över. Kontrollera webbläsarens lagring innan du sparar igen.";
     return [];
   }
 }
@@ -234,17 +253,20 @@ function saveUserPreferences(preferences) {
   }
 }
 
-function saveScheduledActivities(items) {
+async function saveScheduledActivities(update) {
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ version: 1, items }),
-    );
+    state.scheduledActivities = await updateStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId", update);
     state.storageWarning = null;
     return true;
   } catch (error) {
     console.error("Unable to save the scheduled activity.", error);
-    state.storageWarning = "Det gick inte att spara aktiviteten. Kontrollera webbläsarens lagring och försök igen.";
+    state.storageWarning = error.message === "slot-unavailable"
+      ? "Den tiden är inte längre ledig. Välj en annan tid."
+      : error.message === "plan-changed"
+        ? "Planen har ändrats i en annan flik. Kontrollera den och försök igen. Inget har tagits bort."
+        : error.message === "storage-lock-unavailable"
+          ? "Säker sparning kräver en webbläsare med Web Locks via HTTPS eller localhost. Planen har inte sparats."
+          : "Det gick inte att läsa eller spara planeringen. Inget skrivs över. Kontrollera webbläsarens lagring och försök igen.";
     return false;
   }
 }
@@ -254,7 +276,7 @@ function getActivity(activityId) {
 }
 
 function getTimeSlot(slotId) {
-  return timeSlots.find((slot) => slot.id === slotId) ?? null;
+  return domain.createTimeSlots().find((slot) => slot.id === slotId) ?? null;
 }
 
 function resetBookingContext() {
@@ -266,7 +288,68 @@ function getAvailableTimeSlots() {
   const bookedSlotIds = new Set(
     state.scheduledActivities.map((activity) => activity.slotId),
   );
-  return timeSlots.filter((slot) => !bookedSlotIds.has(slot.id)).slice(0, 5);
+  const available = domain.createTimeSlots().filter((slot) => !bookedSlotIds.has(slot.id));
+  const selected = available.find((slot) => slot.id === state.selectedTimeId);
+  const visible = available.slice(0, 5);
+  return selected && !visible.includes(selected) ? [...visible.slice(0, 4), selected] : visible;
+}
+
+function invalidateSelectedTime() {
+  state.selectedTimeId = null;
+  state.selectedActivityId = null;
+  resetBookingContext();
+  state.storageWarning = "Den tiden är inte längre ledig. Välj en annan tid.";
+  statusRegion.textContent = state.storageWarning;
+  if (planningScreens.includes(state.screen)) state.screen = "times";
+}
+
+function refreshStoredState() {
+  try {
+    state.stones = readStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id");
+    if (!stonesReadable) state.stonesWarning = null;
+    stonesReadable = true;
+    if (!state.stones.some((stone) => stone.id === state.removingStoneId)) state.removingStoneId = null;
+  } catch (error) {
+    console.error("Unable to refresh private stones.", error);
+    stonesReadable = false;
+    state.stonesWarning = "Din hög gick inte att läsa. Inget skrivs över. Texten du skriver finns kvar här.";
+  }
+  try {
+    state.scheduledActivities = readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
+  } catch (error) {
+    console.error("Unable to refresh scheduled activities.", error);
+    state.storageWarning = "Det gick inte att läsa sparad planering. Inget skrivs över. Kontrollera webbläsarens lagring innan du sparar igen.";
+  }
+}
+
+function getTimeContext() {
+  return `${domain.localDateKey(new Date())}|${domain.createTimeSlots()[0].id}|${getUpcomingActivity()?.slotId ?? ""}`;
+}
+
+function refreshVisibleState() {
+  if (state.saving || document.visibilityState !== "visible") return;
+  const previous = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning]);
+  refreshStoredState();
+  const current = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning]);
+  if (previous === current && renderedTimeContext === getTimeContext()) return;
+  if (state.screen === "write") {
+    const warning = appRoot.querySelector("[data-stones-warning]");
+    warning.textContent = state.stonesWarning ?? "";
+    warning.className = state.stonesWarning ? "storage-warning" : "";
+    warning.setAttribute("role", "alert");
+    appRoot.querySelector('#stone-form button[type="submit"]').disabled = !state.draft.trim() || !stonesReadable;
+    return;
+  }
+  const active = document.activeElement;
+  const preferences = appRoot.querySelector(".activity-context__preferences");
+  if (preferences instanceof HTMLDetailsElement) state.preferencesPanelOpen = preferences.open;
+  render();
+  if (!active || active === document.body) return;
+  const replacement = active.id ? document.getElementById(active.id) :
+    [...appRoot.querySelectorAll("[data-action]")].find((element) =>
+      Object.entries(active.dataset).every(([key, value]) => element.dataset[key] === value));
+  if (replacement instanceof HTMLElement && !replacement.disabled) replacement.focus();
+  else focusTarget("section h2");
 }
 
 function formatWeekday(dateKey, options = { weekday: "long" }) {
@@ -883,6 +966,9 @@ function renderConfirmationScreen() {
 }
 
 function render() {
+  if (state.selectedTimeId && (!getTimeSlot(state.selectedTimeId) || state.scheduledActivities.some((item) => item.slotId === state.selectedTimeId))) {
+    invalidateSelectedTime();
+  }
   switch (state.screen) {
     case "home":
       renderHomeScreen();
@@ -911,6 +997,8 @@ function render() {
     default:
       throw new Error(`Unknown screen: ${state.screen}`);
   }
+  renderedTimeContext = getTimeContext();
+  window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);
 }
 
 appRoot.addEventListener("change", (event) => {
@@ -1002,8 +1090,8 @@ appRoot.addEventListener("change", (event) => {
   focusTarget(`#${control.id}`);
 });
 
-appRoot.addEventListener("click", (event) => {
-  if (!(event.target instanceof Element)) {
+appRoot.addEventListener("click", async (event) => {
+  if (state.saving || !(event.target instanceof Element)) {
     return;
   }
 
@@ -1029,11 +1117,10 @@ appRoot.addEventListener("click", (event) => {
       break;
     case "keep-landing": {
       const landing = landings[state.landingIndex];
-      if (state.stones.some((stone) => stone.sourceId === landing.id)) break;
-      const kept = saveStones([{
+      const kept = await saveStones((items) => items.some((stone) => stone.sourceId === landing.id) ? items : [{
         id: crypto.randomUUID(), kind: "saved", sourceId: landing.id,
         text: landing.text, createdAt: new Date().toISOString(),
-      }, ...state.stones]);
+      }, ...items]);
       render();
       statusRegion.textContent = kept ? "Stenen ligger nu privat i din hög." : state.stonesWarning;
       focusTarget(kept ? '[data-action="next-landing"]' : '[data-action="keep-landing"]');
@@ -1054,7 +1141,7 @@ appRoot.addEventListener("click", (event) => {
     case "confirm-removal": {
       const stone = state.stones.find((item) => item.id === state.removingStoneId);
       if (!stone) break;
-      if (saveStones(state.stones.filter((item) => item.id !== stone.id))) {
+      if (await saveStones((items) => items.filter((item) => item.id !== stone.id))) {
         state.removingStoneId = null;
         statusRegion.textContent = "Stenen har tagits bort från din hög.";
       }
@@ -1101,7 +1188,10 @@ appRoot.addEventListener("click", (event) => {
       break;
     }
     case "confirm-time":
-      if (!getTimeSlot(state.selectedTimeId)) {
+      refreshStoredState();
+      if (!getTimeSlot(state.selectedTimeId) || state.scheduledActivities.some((item) => item.slotId === state.selectedTimeId)) {
+        invalidateSelectedTime();
+        navigate("times");
         return;
       }
       statusRegion.textContent = "Du kan välja förslaget eller ett annat pass som passar dig.";
@@ -1128,28 +1218,32 @@ appRoot.addEventListener("click", (event) => {
     case "confirm-booking": {
       const slot = getTimeSlot(state.selectedTimeId);
       const activity = getActivity(state.selectedActivityId);
-      if (!slot || !activity || !getAvailableTimeSlots().some((available) => available.id === slot.id)) {
-        state.storageWarning = "Den tiden är inte längre ledig. Välj en annan tid.";
-        state.screen = "times";
-        render();
-        focusTarget("#time-heading");
+      if (!slot || !activity) {
+        invalidateSelectedTime();
+        navigate("times");
         return;
       }
 
-      const scheduledActivity = {
-        slotId: slot.id,
-        date: slot.date,
-        time: slot.time,
-        activityId: activity.id,
-      };
-      const updatedActivities = [...state.scheduledActivities, scheduledActivity];
-      if (!saveScheduledActivities(updatedActivities)) {
-        render();
-        focusTarget('[data-action="confirm-booking"]');
+      let unavailable = false;
+      const saved = await saveScheduledActivities((items) => {
+        if (new Date(`${slot.date}T${slot.time}:00`) <= new Date() || items.some((item) => item.slotId === slot.id)) {
+          state.scheduledActivities = items;
+          unavailable = true;
+          throw new Error("slot-unavailable");
+        }
+        return [...items, { slotId: slot.id, date: slot.date, time: slot.time, activityId: activity.id }];
+      });
+      if (!saved) {
+        if (unavailable) {
+          invalidateSelectedTime();
+          navigate("times");
+        } else {
+          render();
+          focusTarget('[data-action="confirm-booking"]');
+        }
         return;
       }
 
-      state.scheduledActivities = updatedActivities;
       state.selectedTimeId = null;
       state.selectedActivityId = null;
       resetBookingContext();
@@ -1157,16 +1251,22 @@ appRoot.addEventListener("click", (event) => {
       navigate("planner");
       break;
     }
-    case "reset-plan":
+    case "reset-plan": {
+      const confirmedPlan = JSON.stringify(state.scheduledActivities);
       if (!window.confirm("Återställa exempelplanen? Alla sparade aktiviteter i den här webbläsaren tas bort.")) {
         break;
       }
-      if (!saveScheduledActivities([])) {
+      if (!await saveScheduledActivities((items) => {
+        if (JSON.stringify(items) !== confirmedPlan) {
+          state.scheduledActivities = items;
+          throw new Error("plan-changed");
+        }
+        return [];
+      })) {
         render();
-        focusTarget('[data-action="reset-plan"]');
+        focusTarget("#time-heading");
         break;
       }
-      state.scheduledActivities = [];
       state.selectedTimeId = null;
       state.selectedActivityId = null;
       resetBookingContext();
@@ -1175,6 +1275,7 @@ appRoot.addEventListener("click", (event) => {
       render();
       focusTarget("#time-heading");
       break;
+    }
     default:
       throw new Error(`Unknown action: ${actionButton.dataset.action}`);
   }
@@ -1187,16 +1288,16 @@ appRoot.addEventListener("input", (event) => {
   }
 });
 
-appRoot.addEventListener("submit", (event) => {
+appRoot.addEventListener("submit", async (event) => {
   if (!(event.target instanceof HTMLFormElement) || event.target.id !== "stone-form") return;
   event.preventDefault();
   const text = String(new FormData(event.target).get("text") ?? "");
-  if (!text.trim() || text.length > 4000 || !stonesReadable) return;
+  if (state.saving || !text.trim() || text.length > 4000 || !stonesReadable) return;
   state.draft = text;
-  if (saveStones([{
+  if (await saveStones((items) => [{
     id: crypto.randomUUID(), kind: "own", sourceId: null,
     text, createdAt: new Date().toISOString(),
-  }, ...state.stones])) {
+  }, ...items])) {
     state.draft = "";
     navigate("pile");
     statusRegion.textContent = "Din sten ligger nu privat i din hög. Inget har skickats vidare.";
@@ -1207,7 +1308,7 @@ appRoot.addEventListener("submit", (event) => {
 });
 
 window.addEventListener("beforeunload", (event) => {
-  if (state.draft.trim()) {
+  if (state.draft.trim() || state.saving) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -1227,6 +1328,14 @@ window.addEventListener("popstate", () => {
   render();
   focusTarget("section h2");
 });
+
+window.addEventListener("storage", (event) => {
+  if (event.storageArea === window.localStorage && [null, STORAGE_KEY, STONES_STORAGE_KEY].includes(event.key)) refreshVisibleState();
+});
+window.addEventListener("focus", refreshVisibleState);
+window.addEventListener("pageshow", refreshVisibleState);
+document.addEventListener("visibilitychange", refreshVisibleState);
+window.setInterval(refreshVisibleState, 30000);
 
 readRoute();
 render();

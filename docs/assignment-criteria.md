@@ -703,7 +703,12 @@ Implemented acceptance criteria:
 
 ### Milestone 4E - Weekly transition verification
 
-Status: pending.
+Status: verified in the 2026-12-08 reliability pass.
+
+Automated checks cover counts, week boundaries, persistence and stale-time
+rejection. Isolated browser checks cover booking/back navigation, the
+Sunday-to-Monday transition, expired-time rejection and narrow layouts. The
+former planner Home is now Planera; the Cairns-facing home stays separate.
 
 Purpose:
 
@@ -727,6 +732,9 @@ Acceptance criteria:
 
 ## Milestone 5 - In-flow Back Navigation
 
+Status: implemented in the Cairns-front iteration and rechecked on 2026-12-08.
+The available-times back destination is now Planera, not the Cairns-facing home.
+
 ### Goal
 
 Let users move one step back through the unconfirmed booking flow with a
@@ -736,7 +744,7 @@ Acceptance criteria:
 
 - Back buttons appear on available-times, choose-activity, and confirmation
   screens, but not on Home.
-- Back from available times returns to Home; back from activity selection
+- Back from available times returns to Planera; back from activity selection
   returns to available times; back from confirmation returns to activity
   selection.
 - Choices are preserved when still valid. Changing an earlier choice clears

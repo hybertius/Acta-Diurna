@@ -1,25 +1,39 @@
 # Screen Contracts
 
-## Home
+## Home — Dagen
+
+- **Purpose:** Offer one attributed excerpt, with writing, the private pile,
+  planning and archive paths nearby. Reading alone can complete a visit.
+- **Entry:** Initial page load or the shared home navigation.
+- **Actions:** Browse another excerpt, keep it privately, or choose another path.
+- **States:** Excerpt available; already kept; storage warning. No weekly total,
+  submission requirement or catch-up queue appears on this surface.
+
+## Planner — Planera
 
 - **Purpose:** Show the current week, explain planned-day markers, and surface
-  the next scheduled activity.
-- **Entry:** Initial page load or successful booking.
+  the next scheduled activity and factual weekly summary.
+- **Entry:** Planning navigation or a successful booking.
 - **Actions:** Open available times.
 - **States:** No activity scheduled; upcoming activity scheduled. Filled pebble
   markers indicate days with a planned activity.
 
+Earlier planner documents called this screen Home; it is no longer the app's
+entrance.
+
 ## Available times
 
 - **Purpose:** Let the user choose a sample time slot.
-- **Entry:** The user chooses to view available times from Home.
+- **Entry:** The user chooses to view available times from Planera.
 - **Actions:** Select one slot and confirm.
 - **States:** No selection; selected slot; no sample slots remaining.
 - **Rules:** Confirmation is disabled until one available slot is selected.
-  Five available choices are shown from a ten-slot future sample pool. After a
-  slot is booked, the next future slot takes its place. When all sample slots
-  are booked, a confirmed reset clears locally saved bookings and returns to
-  the available-time choices.
+  Up to five unbooked choices are shown from a rolling ten-slot future sample
+  pool, including a still-valid selected slot. Dates appear in the choices and
+  review. The pool refreshes as time passes, not by adding an unlimited slot
+  after every booking. Expired or newly booked selections return to the time
+  choices with an explanation. A confirmed reset clears an unchanged plan;
+  if another tab changed it, nothing is removed and a warning asks for review.
 
 ## Choose activity
 
@@ -51,16 +65,23 @@
 
 - **Purpose:** Review the chosen activity and time before saving.
 - **Entry:** The user selects an activity.
-- **Actions:** Confirm the booking; return to Home only after it is saved.
+- **Actions:** Confirm the booking; return to Planera only after it is saved.
 - **States:** Confirmation; storage error.
 - **Rules:** A storage failure must be visible and must not be presented as a
   successful booking.
 
 ## Persistence
 
-- Confirmed bookings are saved in browser `localStorage`.
-- On reload, Home reads the saved bookings and displays the next upcoming one.
-- This milestone uses local sample data and does not connect to a real calendar.
+- Confirmed bookings and private stones use their existing `localStorage` keys.
+- Writes re-read validated data under a same-origin Web Lock, so current app
+  tabs do not overwrite each other's unrelated additions or removals.
+- Unreadable collections are not replaced, failed note saves keep the draft,
+  and an unavailable lock produces a warning rather than an unsafe save.
+- Other tabs refresh through storage events and on return. Refresh preserves
+  an active draft editor, and unchanged state does not cause a redraw.
+- A booking's availability and start time are rechecked inside the save lock.
+- On reload, Planera reads the plan and displays the next upcoming activity.
+- These are local sample times; there is no real calendar connection.
 
 ## Milestone 4A weekly awareness
 
@@ -73,19 +94,19 @@
   ratings, daily-coverage claims, stopping points, or booking restrictions;
   counts above seven remain valid.
 - Milestone 4A exposes the domain facts only. Milestone 4B owns guidance, 4C owns
-  presentation, and 4D integrates them on Home.
+  presentation, and 4D integrated them on the former Home, now Planera.
 
 ## Keyboard focus
 
-- Moving to another screen places focus on that screen's heading, except after
-  saving a booking, when focus moves to Home's primary action.
+- Moving to another screen places focus on that screen's heading, including
+  Planera after a successful booking.
 - Re-rendering a selected time or activity keeps focus on the selected card.
 
-## Milestone 5 in-flow back navigation (planned)
+## Milestone 5 in-flow back navigation (implemented)
 
 - A back-arrow button appears in the upper-left corner of available-times,
   choose-activity, and confirmation screens.
-- Back returns one step: available times to Home, activity selection to
+- Back returns one step: available times to Planera, activity selection to
   available times, and confirmation to activity selection.
 - Valid in-progress choices are preserved. Changing a time clears a selected
   activity that no longer applies.

@@ -1,115 +1,105 @@
-# Known Planner Quirks
+# Known Prototype Quirks
 
-This list records current prototype behavior that can be confusing or limiting.
-The order below is a proposed fix priority, not a claim that every item is a
-technical bug. The [milestone roadmap](./Milestones.md) remains the guide for
-implementation order.
+Updated 2026-12-08 after the reliability pass. This is a current-state tracker;
+the [milestone roadmap](./Milestones.md) retains the planner's development order.
+The planner's former Home is now **Planera**, beside the Cairns-facing home.
 
-## 1. Two open tabs can overwrite saved bookings
+## 1. Two open tabs could overwrite saved bookings or stones
 
-**Status:** Reproduced bug; highest priority.
+**Status:** Fixed in the reliability pass; regression-covered.
 
-Each tab loads bookings into its own memory. If two tabs are open before either
-one saves, a booking made in the second tab can overwrite the first tab's
-booking instead of preserving both. The second tab does not warn that its copy
-of the plan is stale.
+The earlier checks reproduced lost bookings, and this pass also reproduced a
+lost private stone. Bookings and stones now re-read and validate stored data
+inside a same-origin Web Lock before making a targeted change. Distinct saves
+survive; duplicate excerpts are not added twice; removals do not resurrect old
+data or erase unrelated stones. A competing booking gets a visible conflict.
+A stale reset confirmation cannot erase a plan changed by another tab.
 
-**Next step:** Reconcile changes between tabs and prevent stale saves from
-silently replacing other bookings. Cover different bookings and competing
-selections of the same slot.
+**Boundary:** All writing tabs must run the updated app. Reload older open
+tabs. Web Locks requires a supporting browser on HTTPS or localhost; without
+it, saving stops with a visible warning. Preferences remain last-write-wins.
+Browser data can still be cleared, and this protection is not a backup.
 
-## 2. A long-open tab can offer a time that has passed
+## 2. A long-open tab could save a time that had passed
 
-**Status:** Reproduced bug; higher priority.
+**Status:** Fixed in the reliability pass; regression-covered.
 
-The sample slots are generated when the page loads and are not refreshed as
-time passes. A tab left open can therefore show and save a slot whose start
-time is already in the past. Home then omits that activity from the upcoming
-card even though it remains in the current week's count.
+The rolling sample pool is recalculated when needed. Visible pages check for
+changes every 30 seconds and on return; the save transaction checks time again
+after acquiring its lock. Expired choices are cleared with an explanation.
+Clock checks also update the date, upcoming activity and current-week summary.
+An unchanged refresh does not redraw the reading surface, and a draft editor
+is not replaced when another tab updates storage.
 
-**Next step:** Refresh available slots as needed and recheck the selected time
-before saving. Verify behavior when time passes during the booking flow as well
-as when the page remains open across a day or week boundary.
+## 3. Only the next activity is visible in Planera
 
-## 3. Only the next activity is visible on Home
+**Status:** Intentional current design; potentially confusing.
 
-**Status:** Current documented design; potentially confusing.
+Multiple bookings are saved, but the upcoming card displays only the next one.
+The calendar can mark several days, and the summary counts this week's plans.
+Milestone 6 still needs a way to find a booking to remove or reschedule without
+assuming the Cairns-facing home should become a full planning list.
 
-Multiple bookings are saved, but Home's upcoming-activity card is designed to
-display only the next one. This week's calendar can mark multiple planned
-days, and the weekly summary counts bookings in that week. Later bookings
-can still be easy to overlook.
+## 4. Available times did not show dates
 
-**Next step:** When planning Milestone 6, discuss how users will find and
-select a booking to remove or reschedule without assuming that Home itself
-needs a full list.
+**Status:** Resolved in the Cairns-front iteration.
 
-## 4. Available times do not show their dates
-
-**Status:** Known usability issue; higher priority.
-
-Time cards show a weekday and time, but not the date or week. The rolling
-sample pool can therefore show the same weekday and time for different weeks,
-without making the difference clear. Confirmation also shows only the weekday
-and time.
-
-**Next step:** Show enough date or week information to distinguish choices and
-confirmations, including accessible names. Keep the sample-slot model; this
-does not require a real calendar integration.
+Time choices, their accessible names and booking review include dates as well
+as weekdays. This remains sample data, not a real calendar integration.
 
 ## 5. The sample time pool can run out
 
-**Status:** Intentional prototype limit; medium priority.
+**Status:** Intentional prototype limit.
 
-The app generates a pool of ten future sample slots at page load and shows up
-to five unbooked choices. After five bookings from that pool, five remain;
-after six, four remain; after ten, none remain. The pool moves forward as time
-passes and the page is reloaded, but booking a slot does not create an
-unlimited replacement.
+The pool contains ten future sample slots and displays up to five unbooked
+choices. Booking does not create unlimited replacements. The pool moves as
+time passes, now without requiring a reload. A still-valid selected time stays
+visible even if another tab makes earlier slots available.
 
-The empty state offers to reset the example plan, which removes **all** saved
-activities after confirmation. Its message says the week is heavily planned,
-although the sample slots can span more than one week.
+The empty state says that all example times are booked and existing plans
+remain. Reset explicitly asks before removing saved activities; a concurrent
+change cancels that reset rather than silently deleting unseen work.
 
-**Next step:** Decide whether the finite pool remains intentional or should
-refill further, and clarify the empty-state message and reset consequence.
-Keep this decision separate from real calendar integration.
+## 6. Booking previously had no in-app Back button
 
-## 6. No back button during booking
+**Status:** Resolved in the Cairns-front iteration; rechecked in this pass.
 
-**Status:** Known limitation; medium priority.
+Back returns from review to activities, activities to times, and times to
+Planera. Valid selections survive; choosing a different time clears downstream
+choices. No booking is saved by going back.
 
-There is no in-app way to return to a previous booking step to revise a choice.
-Milestone 5 plans a top-left back button that preserves valid selections.
+## 7. A zero weekly count can appear alongside an upcoming booking
 
-## 7. The weekly summary can show zero alongside an upcoming booking
+**Status:** Expected behavior; boundary checks now covered.
 
-**Status:** Expected behavior that may be unclear; medium priority.
-
-The summary counts activities in the current local Monday-to-Sunday week. An
-upcoming activity in a later week appears on Home but does not increase this
-week's count or add a marker to this week's calendar.
-
-**Next step:** Verify week boundaries and refresh behavior in Milestone 4E,
-then consider clearer wording or context without changing what the count means.
+The summary counts the current local Monday-to-Sunday week. A later booking
+can be upcoming without contributing to this week's count or calendar marks.
+Counts above seven are valid. Clearer wording remains a possible improvement,
+not a reason to change the meaning of the count.
 
 ## 8. The interface mixes Swedish and English
 
-**Status:** Known inconsistency; lower priority.
+**Status:** Still open.
 
-Most of the interface is Swedish, while the weekly summary is English.
-Milestone 7 plans a coordinated change to English, including dates, accessible
-names, announcements, and the planner's calm tone.
+Most interface copy is Swedish; the weekly summary is English. The proposed
+next product pass is English-first localisation, including dates, accessible
+names and announcements, without silently translating attributed source text.
 
-## Verification so far
+## Verification
 
-An isolated browser check booked ten sample activities and refreshed after
-each one. All ten remained in local storage, Home continued to show the
-earliest upcoming activity, and the available choices decreased to zero as
-the finite pool was used. This confirms that multiple bookings persisted in
-that test; it does not prove all date transitions or storage-error cases.
+Run `node --test tests/reliability.test.mjs` with Node.js 24. The tests execute
+the real application logic with isolated mock DOMs, a shared storage object,
+a lock queue and controlled clocks. They cover concurrent and stale writes,
+duplicates, deletion, corrupt data, unavailable locks, quota failure, draft
+retention, resets, selection preservation and weekly counts/boundaries.
+They do not substitute for a browser's DOM, lock implementation or event loop.
 
-Separate browser checks reproduced a lost booking when two already-open tabs
-saved different slots, and a past booking when a simulated clock advanced past
-the selected slot. These checks used a separate local test origin and did not
-change the user's regular saved plan.
+Isolated browser checks in this pass covered two saves queued behind a native
+cross-tab lock, deletion cancellation/confirmation, and an active draft whose
+DOM node, caret and focus survived another tab's removal. Checks also covered
+booking/back navigation, keyboard selection and Back with visible focus, a
+simulated quota failure with a preserved draft, literal markup and Unicode,
+Sunday-to-Monday refresh, expired-time rejection, and the principal screens in
+320- and 375-pixel frames. No unexpected browser errors appeared after reload.
+Existing regular-origin user data was not changed. No public submission or
+external integration was performed.
