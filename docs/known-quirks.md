@@ -31,14 +31,19 @@ Clock checks also update the date, upcoming activity and current-week summary.
 An unchanged refresh does not redraw the reading surface, and a draft editor
 is not replaced when another tab updates storage.
 
-## 3. Only the next activity is visible in Planera
+## 3. Later bookings were hard to find in Planera
 
-**Status:** Intentional current design; potentially confusing.
+**Status:** Resolved in Milestone 6A, 2026-12-08; browser-verified.
 
-Multiple bookings are saved, but the upcoming card displays only the next one.
-The calendar can mark several days, and the summary counts this week's plans.
-Milestone 6 still needs a way to find a booking to remove or reschedule without
-assuming the Cairns-facing home should become a full planning list.
+Planning now lists all saved bookings, with upcoming times in chronological
+order and earlier plans newest-first. Each date includes its year. Earlier
+plans are not presented as a completion record. The existing next-activity card
+remains an overview; the Cairns-facing home has no new list or removal controls.
+
+Removing one booking uses in-page confirmation and a fresh locked storage read.
+Only the unchanged chosen record is removed. Unrelated saves survive, and a
+changed target requires fresh review. Removing a past plan does not recreate
+an expired sample time. Rescheduling remains a separate, unimplemented step.
 
 ## 4. Available times did not show dates
 
@@ -118,3 +123,16 @@ payload rather than checking a saved operating-system file.
 Both locales were checked across the main screens at 320, 375 and 1280 pixels,
 with no horizontal overflow in 60 layout checks. Desktop and mobile screenshots
 were also inspected. No unexpected browser errors appeared after reload.
+
+Milestone 6A added isolated browser checks for keyboard-opened removal, initial
+Keep focus, cancellation with no write, a simulated write failure with retry,
+and Swedish confirmation of the same selected booking. Removing one future
+booking updated the next activity, calendar markers, weekly count and available
+time while preserving the private pile. A real same-origin lock test queued a
+new booking before a removal and preserved that new booking. A changed target
+in another tab closed the stale confirmation without removing the replacement.
+The final removal left a zero-count, empty plan that survived reload; removing
+an earlier plan did not offer expired times. The Cairns home had no list or
+removal controls. Lists and confirmations passed 12 layout checks across both
+locales at 320, 375 and 1280 pixels, and the rendered design was inspected.
+The full automated suite now has 58 passing cases.

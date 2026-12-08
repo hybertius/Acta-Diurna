@@ -38,6 +38,7 @@ let startupPreferencesWarning = null;
 let startupStonesWarning = null;
 let startupLocaleWarning = null;
 let stonesReadable = true;
+let bookingsReadable = true;
 
 if (
   !domain ||
@@ -66,6 +67,7 @@ const state = {
   landingIndex: 0,
   draft: "",
   removingStoneId: null,
+  removingBooking: null,
 };
 let renderedTimeContext = "";
 
@@ -194,6 +196,7 @@ function renderFooter() {
 function navigate(screen, { replace = false } = {}) {
   refreshStoredState();
   state.removingStoneId = null;
+  state.removingBooking = null;
   state.screen = screen;
   window.history[replace ? "replaceState" : "pushState"]({ screen }, "", `#${screen}`);
   render();
@@ -220,6 +223,7 @@ function loadScheduledActivities() {
     return readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
   } catch (error) {
     console.error("Unable to load saved activities.", error);
+    bookingsReadable = false;
     startupStorageWarning = "warning.planRead";
     return [];
   }
@@ -293,6 +297,7 @@ function saveUserPreferences(preferences) {
 async function saveScheduledActivities(update) {
   try {
     state.scheduledActivities = await updateStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId", update);
+    bookingsReadable = true;
     state.storageWarning = null;
     return true;
   } catch (error) {
@@ -301,9 +306,11 @@ async function saveScheduledActivities(update) {
       ? "warning.slotUnavailable"
       : error.message === "plan-changed"
         ? "warning.planChanged"
-        : error.message === "storage-lock-unavailable"
-          ? "warning.planLock"
-          : "warning.planSave";
+        : error.message === "booking-changed"
+          ? "warning.bookingChanged"
+          : error.message === "storage-lock-unavailable"
+            ? "warning.planLock"
+            : "warning.planSave";
     return false;
   }
 }
@@ -340,6 +347,11 @@ function invalidateSelectedTime() {
   if (planningScreens.includes(state.screen)) state.screen = "times";
 }
 
+function sameBooking(left, right) {
+  return Boolean(left && right && left.slotId === right.slotId &&
+    left.activityId === right.activityId && left.date === right.date && left.time === right.time);
+}
+
 function refreshStoredState() {
   try {
     state.stones = readStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id");
@@ -353,8 +365,16 @@ function refreshStoredState() {
   }
   try {
     state.scheduledActivities = readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
+    if (!bookingsReadable && state.storageWarning === "warning.planRead") state.storageWarning = null;
+    bookingsReadable = true;
+    if (state.removingBooking && !state.scheduledActivities.some((booking) => sameBooking(booking, state.removingBooking))) {
+      state.removingBooking = null;
+      state.storageWarning = "warning.bookingChanged";
+    }
   } catch (error) {
     console.error("Unable to refresh scheduled activities.", error);
+    bookingsReadable = false;
+    state.removingBooking = null;
     state.storageWarning = "warning.planRead";
   }
 }
@@ -609,6 +629,59 @@ function renderPathsScreen() {
   appRoot.dataset.screen = "paths";
 }
 
+function renderSavedBooking(booking) {
+  const activity = getActivity(booking.activityId);
+  const description = {
+    activity: t(activity.name),
+    date: formatWeekday(booking.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+    time: formatTime(booking.time),
+  };
+  const removing = sameBooking(booking, state.removingBooking);
+  return `
+    <li class="saved-booking">
+      <div class="saved-booking__row">
+        <div class="saved-booking__details">
+          <h5 class="saved-booking__title">${escapeHtml(description.activity)}</h5>
+          <p><time datetime="${booking.date}T${booking.time}">${escapeHtml(description.date)} · ${escapeHtml(description.time)}</time></p>
+          <p>${escapeHtml(formatActivityDetails(activity))}</p>
+        </div>
+        ${removing ? "" : `<button class="text-action" type="button" data-action="remove-booking" data-booking-id="${escapeHtml(booking.slotId)}" aria-label="${escapeHtml(t("bookings.removeLabel", description))}">${t("action.remove")}</button>`}
+      </div>
+      ${removing ? `<div class="booking-removal" role="group" aria-label="${escapeHtml(t("bookings.removeLabel", description))}">
+        <p>${escapeHtml(t("bookings.removePrompt", description))}</p>
+        ${renderStorageWarning()}
+        <div class="form-actions">
+          <button class="quiet-action" type="button" data-action="cancel-booking-removal">${t("bookings.keep")}</button>
+          <button class="text-action" type="button" data-action="confirm-booking-removal">${t("bookings.confirmRemove")}</button>
+        </div>
+      </div>` : ""}
+    </li>
+  `;
+}
+
+function renderSavedBookings() {
+  const now = new Date();
+  const bookings = [...state.scheduledActivities].sort((left, right) =>
+    `${left.date}T${left.time}`.localeCompare(`${right.date}T${right.time}`));
+  const upcoming = bookings.filter((booking) => new Date(`${booking.date}T${booking.time}:00`) > now);
+  const earlier = bookings.filter((booking) => new Date(`${booking.date}T${booking.time}:00`) <= now).reverse();
+  return `
+    <section class="saved-plans" aria-labelledby="bookings-heading">
+      <h3 id="bookings-heading" tabindex="-1">${t("bookings.heading")}</h3>
+      ${!bookingsReadable ? `<p class="booking-empty">${t("bookings.unavailable")}</p>` : bookings.length ? [
+        { key: "upcoming", items: upcoming },
+        { key: "earlier", items: earlier },
+      ].filter((group) => group.items.length).map((group) => `
+        <div class="booking-group">
+          <h4>${t(`bookings.${group.key}`)}</h4>
+          ${group.key === "earlier" ? `<p class="booking-group__note">${t("bookings.earlierNote")}</p>` : ""}
+          <ul class="booking-list">${group.items.map(renderSavedBooking).join("")}</ul>
+        </div>
+      `).join("") : `<p class="booking-empty">${t("bookings.empty")}</p>`}
+    </section>
+  `;
+}
+
 function renderPlannerScreen() {
   const upcoming = getUpcomingActivity();
   const activity = upcoming ? getActivity(upcoming.activityId) : null;
@@ -642,8 +715,9 @@ function renderPlannerScreen() {
         </div>
       </article>
       ${renderWeeklySummary(weeklyPresentation, weeklyGuidance, t("week.heading"))}
-      ${renderStorageWarning()}
+      ${state.removingBooking ? "" : renderStorageWarning()}
       <button class="primary-action" type="button" data-action="show-times">${t("planner.showTimes")}</button>
+      ${renderSavedBookings()}
     </section>
     ${renderFooter()}
   `;
@@ -1323,6 +1397,52 @@ appRoot.addEventListener("click", async (event) => {
       navigate("planner");
       break;
     }
+    case "remove-booking": {
+      const booking = state.scheduledActivities.find((item) => item.slotId === actionButton.dataset.bookingId);
+      if (!booking) break;
+      state.removingBooking = { ...booking };
+      statusRegion.textContent = "";
+      render();
+      focusTarget('[data-action="cancel-booking-removal"]');
+      break;
+    }
+    case "cancel-booking-removal": {
+      const slotId = state.removingBooking?.slotId;
+      state.removingBooking = null;
+      render();
+      const button = [...appRoot.querySelectorAll('[data-action="remove-booking"]')].find((element) => element.dataset.bookingId === slotId);
+      if (button) button.focus();
+      else focusTarget("#bookings-heading");
+      break;
+    }
+    case "confirm-booking-removal": {
+      const expected = state.removingBooking;
+      if (!expected) break;
+      let missing = false;
+      let changed = false;
+      const saved = await saveScheduledActivities((items) => {
+        const current = items.find((booking) => booking.slotId === expected.slotId);
+        if (!current) {
+          missing = true;
+          return items;
+        }
+        if (!sameBooking(current, expected)) {
+          state.scheduledActivities = items;
+          changed = true;
+          throw new Error("booking-changed");
+        }
+        return items.filter((booking) => booking.slotId !== expected.slotId);
+      });
+      if (saved) {
+        state.removingBooking = null;
+        statusRegion.textContent = t(missing ? "notice.bookingAlreadyRemoved" : "notice.bookingRemoved");
+      } else if (changed) {
+        state.removingBooking = null;
+      }
+      render();
+      focusTarget(saved || changed ? "#bookings-heading" : '[data-action="cancel-booking-removal"]');
+      break;
+    }
     case "reset-plan": {
       const confirmedPlan = JSON.stringify(state.scheduledActivities);
       if (!window.confirm(t("times.resetPrompt"))) {
@@ -1389,6 +1509,7 @@ window.addEventListener("beforeunload", (event) => {
 function readRoute() {
   const screen = window.location.hash.slice(1);
   state.screen = [...mainScreens, ...planningScreens].includes(screen) ? screen : "home";
+  if (state.screen !== "planner") state.removingBooking = null;
   if (["activities", "confirmation"].includes(state.screen) && !getTimeSlot(state.selectedTimeId)) state.screen = "planner";
   if (state.screen === "confirmation" && !getActivity(state.selectedActivityId)) state.screen = "activities";
   window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);

@@ -19,10 +19,12 @@ function createBrowser() {
   const queues = new Map();
   const browser = {
     values,
+    writes: [],
     failWrites: false,
     localStorage: {
       getItem(key) { return values.get(key) ?? null; },
       setItem(key, value) {
+        browser.writes.push({ key, value });
         if (browser.failWrites) throw new Error("Storage quota exceeded");
         values.set(key, value);
       },
@@ -121,6 +123,22 @@ function chooseBooking(tab, index = 0) {
   tab.state.selectedActivityId = "walk";
   tab.state.screen = "confirmation";
   return slot;
+}
+
+const renderedBookingIds = (tab) => [...new Set(
+  [...tab.root.innerHTML.matchAll(/data-booking-id="([^"]+)"/g)].map((match) => match[1]),
+)];
+const visibleText = (html) => html.replace(/<[^>]*>/g, " ")
+  .replace(/&(amp|lt|gt|quot|#39);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[entity])
+  .replace(/\s+/g, " ").trim();
+
+function assertRemovalFailed(tab, pending) {
+  assert.deepEqual({ ...tab.state.removingBooking }, pending);
+  assert.ok(tab.state.storageWarning);
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t(tab.state.storageWarning)));
+  assert.ok(!tab.status.textContent || tab.status.textContent === tab.t(tab.state.storageWarning));
+  assert.match(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  assert.equal(Boolean(tab.state.saving), false);
 }
 
 test("different stones survive two already-open tabs saving concurrently", async () => {
@@ -573,4 +591,584 @@ test("weekly awareness counts only the current local week, including counts abov
     assert.equal(domain.getWeeklyAwareness(bookings, monday).activitiesThisWeek, 1);
     assert.equal(domain.getWeeklyGuidance(summary).message, `${count} ${count === 1 ? "activity is" : "activities are"} planned this week.`);
   }
+});
+
+test("opening and cancelling booking removal uses an in-page snapshot without writing", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const slot = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const booking = saved(browser, BOOKING_KEY)[0];
+  const before = [...browser.values];
+  assert.equal(tab.state.removingBooking, null);
+  tab.globals.window.confirm = () => assert.fail("Booking removal must not use a native dialog");
+  browser.writes.length = 0;
+
+  await tab.click("remove-booking", { bookingId: slot.id });
+  assert.deepEqual({ ...tab.state.removingBooking }, booking);
+  assert.notEqual(tab.state.removingBooking, tab.state.scheduledActivities[0]);
+  assert.equal(tab.state.screen, "planner");
+  assert.match(tab.root.innerHTML, /data-action="cancel-booking-removal"/);
+  assert.match(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  assert.equal(browser.writes.length, 0);
+  assert.deepEqual([...browser.values], before);
+
+  await tab.click("cancel-booking-removal");
+  assert.equal(tab.state.removingBooking, null);
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  assert.deepEqual(renderedBookingIds(tab), [slot.id]);
+  assert.equal(browser.writes.length, 0);
+  assert.deepEqual([...browser.values], before);
+});
+
+test("targeted removal frees a future slot and preserves another plan, private stones and preferences on reload", async () => {
+  const browser = createBrowser();
+  const preferencesKey = "training-planner.user-preferences.v1";
+  const preferences = { location: "outdoors", equipment: ["bike"] };
+  browser.values.set(preferencesKey, JSON.stringify({ version: 1, ...preferences }));
+  const tab = openTab(browser);
+  await tab.click("keep-landing");
+  await tab.submit("Private words 中文 <keep me>");
+  const removed = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const retained = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const other = saved(browser, BOOKING_KEY).find((booking) => booking.slotId === retained.id);
+  const stonesBefore = browser.values.get(STONES_KEY);
+  const preferencesBefore = browser.values.get(preferencesKey);
+  tab.globals.window.confirm = () => assert.fail("Use the in-page confirmation");
+  browser.writes.length = 0;
+
+  await tab.click("remove-booking", { bookingId: removed.id });
+  await tab.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY), [other]);
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.storageWarning, null);
+  assert.equal(tab.state.screen, "planner");
+  assert.deepEqual(renderedBookingIds(tab), [retained.id]);
+  assert.ok(tab.getAvailableTimeSlots().some((slot) => slot.id === removed.id));
+  assert.ok(!tab.getAvailableTimeSlots().some((slot) => slot.id === retained.id));
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("week.one")));
+  assert.deepEqual(browser.writes.map(({ key }) => key), [BOOKING_KEY]);
+  assert.equal(browser.values.get(STONES_KEY), stonesBefore);
+  assert.equal(browser.values.get(preferencesKey), preferencesBefore);
+
+  const reloaded = openTab(browser);
+  await reloaded.click("navigate", { screen: "planner" });
+  assert.deepEqual(renderedBookingIds(reloaded), [retained.id]);
+  assert.equal(reloaded.state.scheduledActivities.length, 1);
+  assert.equal(reloaded.state.stones.length, 2);
+  assert.ok(reloaded.state.stones.some((stone) => stone.text === "Private words 中文 <keep me>"));
+  assert.equal(JSON.stringify(reloaded.state.userPreferences), JSON.stringify(preferences));
+  assert.ok(reloaded.getAvailableTimeSlots().some((slot) => slot.id === removed.id));
+});
+
+test("removing the last booking renders an intentional empty list and a zero weekly summary", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const slot = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  await tab.click("remove-booking", { bookingId: slot.id });
+  await tab.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY), []);
+  assert.equal(tab.state.scheduledActivities.length, 0);
+  assert.equal(tab.state.removingBooking, null);
+  assert.match(tab.root.innerHTML, /id="bookings-heading"/);
+  assert.deepEqual(renderedBookingIds(tab), []);
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("week.many", { count: 0 })));
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("planner.empty")));
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="(?:remove-booking|confirm-booking-removal)"/);
+  const writes = browser.writes.length;
+  await tab.click("confirm-booking-removal");
+  assert.equal(browser.writes.length, writes);
+
+  const reloaded = openTab(browser);
+  await reloaded.click("navigate", { screen: "planner" });
+  assert.deepEqual(renderedBookingIds(reloaded), []);
+  assert.ok(visibleText(reloaded.root.innerHTML).includes(reloaded.t("bookings.empty")));
+  assert.ok(visibleText(reloaded.root.innerHTML).includes(reloaded.t("week.many", { count: 0 })));
+});
+
+test("unreadable booking storage is not presented as an empty list and recovers without writing", async () => {
+  const browser = createBrowser();
+  browser.values.set(BOOKING_KEY, "not-json");
+  const tab = openTab(browser);
+  await tab.click("navigate", { screen: "planner" });
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.unavailable")));
+  assert.ok(!visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
+  assert.equal(browser.values.get(BOOKING_KEY), "not-json");
+  const slot = tab.domain.createTimeSlots()[0];
+  const restored = JSON.stringify({ version: 1, items: [{ slotId: slot.id, date: slot.date, time: slot.time, activityId: "walk" }] });
+  browser.values.set(BOOKING_KEY, restored);
+  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
+  assert.deepEqual(renderedBookingIds(tab), [slot.id]);
+  assert.equal(tab.state.storageWarning, null);
+  assert.equal(browser.values.get(BOOKING_KEY), restored);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("an unreadable storage refresh hides stale removal controls until recovery", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const slot = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  await tab.click("remove-booking", { bookingId: slot.id });
+  const original = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+  browser.values.set(BOOKING_KEY, "not-json");
+  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.storageWarning, "warning.planRead");
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.unavailable")));
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="(?:remove-booking|confirm-booking-removal)"/);
+  browser.values.set(BOOKING_KEY, original);
+  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.storageWarning, null);
+  assert.deepEqual(renderedBookingIds(tab), [slot.id]);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("a new planner shows its empty saved-booking section without creating storage", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  await tab.click("navigate", { screen: "planner" });
+  assert.match(tab.root.innerHTML, /id="bookings-heading"/);
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.heading")));
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
+  assert.deepEqual(renderedBookingIds(tab), []);
+  assert.equal(browser.values.has(BOOKING_KEY), false);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("saved bookings show future plans ascending then earlier plans newest-first with visible full dates", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser, "2025-12-28T09:00:00");
+  const earlierNewer = chooseBooking(tab, 1);
+  await tab.click("confirm-booking");
+  const earlierOlder = chooseBooking(tab, 0);
+  await tab.click("confirm-booking");
+  tab.setTime("2026-12-07T09:00:00");
+  const futureLater = chooseBooking(tab, 3);
+  await tab.click("confirm-booking");
+  const futureSooner = chooseBooking(tab, 0);
+  await tab.click("confirm-booking");
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+  tab.render();
+
+  assert.deepEqual(renderedBookingIds(tab), [futureSooner.id, futureLater.id, earlierNewer.id, earlierOlder.id]);
+  const section = tab.root.innerHTML.slice(tab.root.innerHTML.indexOf('id="bookings-heading"'));
+  const text = visibleText(section);
+  for (const key of ["bookings.upcoming", "bookings.earlier", "bookings.earlierNote"]) {
+    assert.ok(text.includes(tab.t(key)), key);
+  }
+  assert.ok(text.indexOf(tab.t("bookings.upcoming")) < text.indexOf(tab.t("bookings.earlier")));
+  assert.ok((text.match(/\b2025\b/g) ?? []).length >= 2, "Each earlier date includes its year in visible text");
+  assert.ok((text.match(/\b2026\b/g) ?? []).length >= 2, "Each future date includes its year in visible text");
+  for (const day of ["7", "10", "29", "30"]) assert.match(text, new RegExp(`\\b${day}\\b`));
+  assert.match(text, /Dec(?:ember)?/i);
+  assert.match(text, /10:30/);
+  assert.match(text, /16:30/);
+  assert.equal(browser.values.get(BOOKING_KEY), before);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("a removal waits for the booking lock and preserves an unrelated save queued ahead of it", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const target = chooseBooking(first);
+  await first.click("confirm-booking");
+  const second = openTab(browser);
+  const added = chooseBooking(second);
+  await first.click("remove-booking", { bookingId: target.id });
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+  let release;
+  const hold = browser.locks.request(BOOKING_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
+  await Promise.resolve();
+  const saving = second.click("confirm-booking");
+  const removing = first.click("confirm-booking-removal");
+  try {
+    assert.equal(browser.values.get(BOOKING_KEY), before);
+    assert.equal(browser.writes.length, 0);
+    assert.equal(first.state.saving, true);
+  } finally {
+    release();
+    await Promise.all([hold, saving, removing]);
+  }
+  assert.deepEqual(saved(browser, BOOKING_KEY).map((booking) => booking.slotId), [added.id]);
+  assert.equal(first.state.removingBooking, null);
+  assert.deepEqual(renderedBookingIds(first), [added.id]);
+  assert.equal(openTab(browser).state.scheduledActivities.length, 1);
+});
+
+test("confirming a stale missing booking is a no-write no-op with a distinct notice", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const target = chooseBooking(first);
+  await first.click("confirm-booking");
+  const retained = chooseBooking(first);
+  await first.click("confirm-booking");
+  const second = openTab(browser);
+  await second.click("navigate", { screen: "planner" });
+  await first.click("remove-booking", { bookingId: target.id });
+  await second.click("remove-booking", { bookingId: target.id });
+  await second.click("confirm-booking-removal");
+  const removedNotice = second.status.textContent;
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+  first.status.textContent = "";
+
+  await first.click("confirm-booking-removal");
+  assert.equal(first.state.removingBooking, null);
+  assert.equal(browser.values.get(BOOKING_KEY), before);
+  assert.equal(browser.writes.length, 0);
+  assert.deepEqual(renderedBookingIds(first), [retained.id]);
+  assert.ok(first.status.textContent?.trim());
+  assert.notEqual(first.status.textContent, removedNotice);
+  assert.doesNotMatch(first.root.innerHTML, /data-action="confirm-booking-removal"/);
+});
+
+test("a changed activity in the confirmed slot cancels stale removal and preserves fresh storage", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const target = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const [original, other] = saved(browser, BOOKING_KEY);
+  await tab.click("remove-booking", { bookingId: target.id });
+  const replacement = [{ ...original, activityId: "cycle" }, other];
+  const fresh = JSON.stringify({ version: 1, items: replacement });
+  browser.values.set(BOOKING_KEY, fresh);
+  browser.writes.length = 0;
+
+  await tab.click("confirm-booking-removal");
+  assert.equal(browser.values.get(BOOKING_KEY), fresh);
+  assert.equal(browser.writes.length, 0);
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.storageWarning, "warning.bookingChanged");
+  assert.equal(tab.state.scheduledActivities.find((booking) => booking.slotId === target.id).activityId, "cycle");
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.bookingChanged")));
+  assert.match(tab.root.innerHTML, /Bike ride/);
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+});
+
+test("malformed booking storage preserves a pending removal and can be retried after recovery", async () => {
+  for (const malformed of ["not-json", JSON.stringify({ version: 99, items: [] })]) {
+    const browser = createBrowser();
+    const tab = openTab(browser);
+    const slot = chooseBooking(tab);
+    await tab.click("confirm-booking");
+    const pending = saved(browser, BOOKING_KEY)[0];
+    const original = browser.values.get(BOOKING_KEY);
+    await tab.click("remove-booking", { bookingId: slot.id });
+    browser.values.set(BOOKING_KEY, malformed);
+    browser.writes.length = 0;
+    tab.status.textContent = "";
+
+    await tab.click("confirm-booking-removal");
+    assert.equal(browser.values.get(BOOKING_KEY), malformed);
+    assert.equal(browser.writes.length, 0);
+    assertRemovalFailed(tab, pending);
+    browser.values.set(BOOKING_KEY, original);
+    await tab.click("confirm-booking-removal");
+    assert.deepEqual(saved(browser, BOOKING_KEY), []);
+    assert.equal(tab.state.removingBooking, null);
+    assert.equal(tab.state.storageWarning, null);
+  }
+});
+
+test("blocked storage reads keep booking removal pending without making a success claim", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const slot = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const pending = saved(browser, BOOKING_KEY)[0];
+  const original = browser.values.get(BOOKING_KEY);
+  await tab.click("remove-booking", { bookingId: slot.id });
+  const read = browser.localStorage.getItem;
+  browser.localStorage.getItem = (key) => {
+    if (key === BOOKING_KEY) throw new Error("Storage blocked");
+    return read(key);
+  };
+  browser.writes.length = 0;
+  tab.status.textContent = "";
+
+  await tab.click("confirm-booking-removal");
+  assert.equal(browser.values.get(BOOKING_KEY), original);
+  assert.equal(browser.writes.length, 0);
+  assertRemovalFailed(tab, pending);
+  browser.localStorage.getItem = read;
+  await tab.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY), []);
+  assert.equal(tab.state.removingBooking, null);
+});
+
+test("a booking removal write failure preserves the record and confirmation for retry", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const slot = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const pending = saved(browser, BOOKING_KEY)[0];
+  const original = browser.values.get(BOOKING_KEY);
+  await tab.click("remove-booking", { bookingId: slot.id });
+  browser.failWrites = true;
+  browser.writes.length = 0;
+  tab.status.textContent = "";
+
+  await tab.click("confirm-booking-removal");
+  assert.equal(browser.values.get(BOOKING_KEY), original);
+  assert.equal(tab.state.scheduledActivities.length, 1);
+  assertRemovalFailed(tab, pending);
+  assert.deepEqual(browser.writes.map(({ key }) => key), [BOOKING_KEY]);
+  browser.failWrites = false;
+  await tab.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY), []);
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.storageWarning, null);
+});
+
+test("missing or rejected booking locks refuse removal and retain its confirmation for retry", async () => {
+  for (const locks of [undefined, { request: () => Promise.reject(new Error("Lock request rejected")) }]) {
+    const browser = createBrowser();
+    const tab = openTab(browser);
+    const slot = chooseBooking(tab);
+    await tab.click("confirm-booking");
+    const pending = saved(browser, BOOKING_KEY)[0];
+    const original = browser.values.get(BOOKING_KEY);
+    await tab.click("remove-booking", { bookingId: slot.id });
+    tab.globals.navigator.locks = locks;
+    browser.writes.length = 0;
+    tab.status.textContent = "";
+
+    await tab.click("confirm-booking-removal");
+    assert.equal(browser.values.get(BOOKING_KEY), original);
+    assert.equal(browser.writes.length, 0);
+    assertRemovalFailed(tab, pending);
+    tab.globals.navigator.locks = browser.locks;
+    await tab.click("confirm-booking-removal");
+    assert.deepEqual(saved(browser, BOOKING_KEY), []);
+    assert.equal(tab.state.removingBooking, null);
+  }
+});
+
+test("removing an earlier booking at its start time never restores an expired sample slot", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const slot = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const now = `${slot.date}T${slot.time}:00`;
+  tab.setTime(now);
+  tab.fire("focus");
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.earlier")));
+  const available = Array.from(tab.getAvailableTimeSlots(), (item) => item.id);
+  assert.ok(!available.includes(slot.id));
+  await tab.click("remove-booking", { bookingId: slot.id });
+  await tab.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY), []);
+  assert.equal(tab.getTimeSlot(slot.id), null);
+  assert.deepEqual(Array.from(tab.getAvailableTimeSlots(), (item) => item.id), available);
+  const reloaded = openTab(browser, now);
+  assert.ok(!reloaded.getAvailableTimeSlots().some((item) => item.id === slot.id));
+});
+
+test("booking lists and in-page removal translate while language switching preserves the target and selections", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const target = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const pending = saved(browser, BOOKING_KEY)[0];
+  const selected = chooseBooking(tab);
+  tab.state.energyLevel = "low";
+  tab.state.userPreferences = { location: "outdoors", equipment: ["bike"] };
+  await tab.click("back", { screen: "planner" });
+  await tab.click("remove-booking", { bookingId: target.id });
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+
+  for (const locale of ["en", "sv", "en", "sv"]) {
+    for (const key of ["heading", "upcoming", "earlier", "earlierNote", "empty", "removeLabel", "removePrompt", "keep", "confirmRemove"]) {
+      assert.equal(typeof tab.messages[locale][`bookings.${key}`], "string", `${locale}:bookings.${key}`);
+      assert.ok(tab.messages[locale][`bookings.${key}`].trim());
+    }
+    tab.changeLocale(locale);
+    assert.equal(tab.state.screen, "planner");
+    assert.deepEqual({ ...tab.state.removingBooking }, pending);
+    assert.equal(tab.state.selectedTimeId, selected.id);
+    assert.equal(tab.state.selectedActivityId, "walk");
+    assert.equal(tab.state.energyLevel, "low");
+    assert.equal(tab.state.userPreferences.location, "outdoors");
+    assert.deepEqual(Array.from(tab.state.userPreferences.equipment), ["bike"]);
+    assert.deepEqual(Array.from(tab.state.scheduledActivities, (booking) => booking.slotId), [target.id]);
+    const text = visibleText(tab.root.innerHTML);
+    for (const key of ["bookings.heading", "bookings.upcoming", "bookings.keep", "bookings.confirmRemove"]) {
+      assert.ok(text.includes(tab.t(key)), `${locale}:${key}`);
+    }
+    for (const part of tab.messages[locale]["bookings.removePrompt"].split(/\{\w+\}/)) {
+      assert.ok(text.includes(visibleText(part)), `${locale}:removal prompt`);
+    }
+    assert.match(text, locale === "en" ? /\bWalk\b/ : /\bPromenad\b/);
+    assert.doesNotMatch(text, locale === "en" ? /\bPromenad\b/ : /\bWalk\b/);
+    assert.match(text, /\b2026\b/);
+    assert.match(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+    assert.doesNotMatch(tab.root.innerHTML, /bookings\.|\{(?:activity|date|time)\}/);
+    assert.equal(browser.values.get(BOOKING_KEY), before);
+  }
+  assert.ok(browser.writes.every(({ key }) => key === "acta-diurna.locale.v1"));
+  await tab.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY), []);
+  assert.equal(tab.state.locale, "sv");
+  assert.equal(tab.state.removingBooking, null);
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
+});
+
+test("a booking storage event cancels removal when another tab removed its target", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const target = chooseBooking(first);
+  await first.click("confirm-booking");
+  const retained = chooseBooking(first);
+  await first.click("confirm-booking");
+  const second = openTab(browser);
+  await second.click("navigate", { screen: "planner" });
+  await first.click("remove-booking", { bookingId: target.id });
+  await second.click("remove-booking", { bookingId: target.id });
+  await second.click("confirm-booking-removal");
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+
+  first.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
+  assert.equal(first.state.removingBooking, null);
+  assert.deepEqual(renderedBookingIds(first), [retained.id]);
+  assert.doesNotMatch(first.root.innerHTML, /data-action="confirm-booking-removal"/);
+  assert.equal(browser.values.get(BOOKING_KEY), before);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("a booking storage event cancels a changed target without deleting its replacement", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const target = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const original = saved(browser, BOOKING_KEY)[0];
+  await tab.click("remove-booking", { bookingId: target.id });
+  const fresh = JSON.stringify({ version: 1, items: [{ ...original, activityId: "cycle" }] });
+  browser.values.set(BOOKING_KEY, fresh);
+  browser.writes.length = 0;
+
+  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.storageWarning, "warning.bookingChanged");
+  assert.equal(browser.values.get(BOOKING_KEY), fresh);
+  assert.equal(browser.writes.length, 0);
+  assert.match(tab.root.innerHTML, /Bike ride/);
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  await tab.click("confirm-booking-removal");
+  assert.equal(browser.values.get(BOOKING_KEY), fresh);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("an unrelated booking storage event retains the pending removal and the new plan", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const target = chooseBooking(first);
+  await first.click("confirm-booking");
+  const pending = saved(browser, BOOKING_KEY)[0];
+  const second = openTab(browser);
+  await first.click("remove-booking", { bookingId: target.id });
+  const added = chooseBooking(second);
+  await second.click("confirm-booking");
+  browser.writes.length = 0;
+
+  first.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
+  assert.deepEqual({ ...first.state.removingBooking }, pending);
+  assert.deepEqual(Array.from(first.state.scheduledActivities, (booking) => booking.slotId), [target.id, added.id]);
+  assert.ok(renderedBookingIds(first).includes(added.id));
+  assert.match(first.root.innerHTML, /data-action="confirm-booking-removal"/);
+  assert.equal(browser.writes.length, 0);
+  await first.click("confirm-booking-removal");
+  assert.deepEqual(saved(browser, BOOKING_KEY).map((booking) => booking.slotId), [added.id]);
+});
+
+test("a storage clear event cancels pending booking removal without resurrecting a plan", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const target = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  await tab.click("remove-booking", { bookingId: target.id });
+  browser.values.clear();
+  browser.writes.length = 0;
+
+  tab.fire("storage", { storageArea: browser.localStorage, key: null });
+  assert.equal(tab.state.removingBooking, null);
+  assert.equal(tab.state.scheduledActivities.length, 0);
+  assert.deepEqual(renderedBookingIds(tab), []);
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  await tab.click("confirm-booking-removal");
+  assert.equal(browser.values.has(BOOKING_KEY), false);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("leaving Planning by navigation or browser history cancels removal without writing", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const target = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+  for (const screen of ["home", "pile", "paths"]) {
+    await tab.click("navigate", { screen: "planner" });
+    await tab.click("remove-booking", { bookingId: target.id });
+    await tab.click("navigate", { screen });
+    assert.equal(tab.state.screen, screen);
+    assert.equal(tab.state.removingBooking, null);
+    assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  }
+  await tab.click("navigate", { screen: "planner" });
+  await tab.click("remove-booking", { bookingId: target.id });
+  tab.globals.window.location.hash = "#home";
+  tab.fire("popstate");
+  assert.equal(tab.state.screen, "home");
+  assert.equal(tab.state.removingBooking, null);
+  await tab.click("navigate", { screen: "planner" });
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
+  assert.deepEqual(renderedBookingIds(tab), [target.id]);
+  assert.equal(browser.values.get(BOOKING_KEY), before);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("the saved-booking list appears only on Planning, never home or booking-flow screens", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const target = chooseBooking(tab);
+  await tab.click("confirm-booking");
+  assert.match(tab.root.innerHTML, /id="bookings-heading"/);
+  assert.deepEqual(renderedBookingIds(tab), [target.id]);
+  const before = browser.values.get(BOOKING_KEY);
+  browser.writes.length = 0;
+  const assertNoList = () => {
+    assert.doesNotMatch(tab.root.innerHTML, /id="bookings-heading"|data-action="(?:remove-booking|confirm-booking-removal)"/);
+    assert.deepEqual(renderedBookingIds(tab), []);
+  };
+  for (const screen of ["home", "pile", "write", "paths"]) {
+    await tab.click("navigate", { screen });
+    assertNoList();
+  }
+  await tab.click("navigate", { screen: "planner" });
+  await tab.click("show-times");
+  assertNoList();
+  await tab.click("select-time", { timeId: tab.getAvailableTimeSlots()[0].id });
+  await tab.click("confirm-time");
+  assert.equal(tab.state.screen, "activities");
+  assertNoList();
+  await tab.click("select-activity", { activityId: "walk" });
+  await tab.click("confirm-activity");
+  assert.equal(tab.state.screen, "confirmation");
+  assertNoList();
+  assert.equal(browser.values.get(BOOKING_KEY), before);
+  assert.equal(browser.writes.length, 0);
 });

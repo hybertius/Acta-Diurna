@@ -14,9 +14,24 @@
 - **Purpose:** Show the current week, explain planned-day markers, and surface
   the next scheduled activity and factual weekly summary.
 - **Entry:** Planning navigation or a successful booking.
-- **Actions:** Open available times.
-- **States:** No activity scheduled; upcoming activity scheduled. Filled pebble
-  markers indicate days with a planned activity.
+- **Actions:** Open available times; review saved plans; request, cancel or
+  confirm removal of one booking.
+- **States:** Empty plan; upcoming plans; earlier plans; removal confirmation;
+  storage unavailable or write failure. Filled pebble markers indicate days
+  with a planned activity.
+- **Saved plans:** Upcoming times appear first, earliest-first. Earlier plans
+  follow, newest-first, without implying completion. Full dates include the year.
+- **Removal:** Confirmation identifies the activity, date and time and initially
+  focuses Keep. Cancelling returns focus to that booking's Remove button.
+  Successful removal focuses the saved-plan heading and updates the list, next
+  activity, calendar and weekly count. The final removal leaves an explicit empty
+  state; expired sample times are never offered again.
+- **Concurrency:** A locked fresh read protects unrelated plans. If the target
+  changed, nothing is removed and confirmation closes for fresh review. If it
+  is already missing, no write occurs. Save failure keeps the confirmation for
+  retry; an unreadable storage refresh hides stale controls until recovery.
+- **Navigation:** Leaving Planning cancels an unconfirmed removal. Changing
+  interface language preserves its target. This list stays out of the home.
 
 Earlier planner documents called this screen Home; it is no longer the app's
 entrance.

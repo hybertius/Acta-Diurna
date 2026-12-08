@@ -25,8 +25,9 @@ still apply.
 - **Home / Dagen:** three attributed excerpts; manual browsing and private saving.
 - **My pile / Min hög:** saved excerpts and personal notes, deletion with an
   in-page confirmation, and a plain-text export that keeps source attribution.
-- **Planning / Planera:** the sample activity flow, with back navigation and
-  selection preservation. Existing saved bookings and preferences are retained.
+- **Planning / Planera:** the sample activity flow, with back navigation,
+  selection preservation and a list of saved plans. One booking can be removed
+  after in-page confirmation; other plans and preferences stay intact.
 - **Paths / Stigarna:** links to the original Cairns archive and wiki, with an explicit
   distinction between those places and a possible future shared mountain.
 

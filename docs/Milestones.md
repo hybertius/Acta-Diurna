@@ -1,6 +1,6 @@
 # Milestones
 
-## Current checkpoint — 2026-12-08
+## Stone for today — 2026-12-08
 
 The Cairns-facing home, private pile, writing surface and archive paths are
 implemented. Planning is an optional neighbouring screen, not the entrance or
@@ -23,7 +23,27 @@ limits. No public sharing, accounts, notifications or live calendar were added.
 The English-first localisation pass is implemented and browser-verified.
 English is the default; Swedish remains a selectable locale, including the
 weekly summary. Attributed source material stays separate from interface copy.
-Plan flexibility remains a separate planned capability.
+
+The third piece is Milestone 6A: saved plans are reachable inside Planning, and
+one booking can be removed after explicit confirmation without replacing the
+rest of the plan. The full 58-test suite and final browser checks pass. This is
+today's stopping point for a checkpoint push, not a start on another feature.
+
+### What we can pick up together
+
+The next candidate is **6B: reschedule one booking**. Keep the chosen activity,
+choose another available sample time, and keep the original slot booked until
+the replacement is confirmed successfully. The existing list gives that action
+a place to live; no rescheduling control is present yet.
+
+Then complete **6C** for both kinds of change: storage, slot availability,
+calendar markers, the next activity and weekly facts must agree, including when
+another tab changes the plan. Removal is covered in this checkpoint;
+rescheduling still needs its own implementation and verification.
+
+English and Swedish are available; Simplified Chinese remains a later locale.
+A shared mountain, accounts, reminders and real calendar integration remain
+separate decisions. None is required to make this a useful place to arrive.
 
 ## Milestone 4 - Weekly Guidance
 
@@ -159,10 +179,19 @@ failure.
 
 ### Milestone 6A - Remove one booking
 
-The user can remove one scheduled activity while keeping every other booking
-unchanged.
+Status: complete and browser-verified, 2026-12-08.
 
-The removal flow should:
+Planning now lists upcoming bookings first and earlier plans separately, with
+full dates including the year. Earlier plans are not marked as completed. The
+Cairns home has no new list or removal controls.
+
+The user can remove one scheduled activity while keeping every other booking
+unchanged. Confirmation happens in the page, initially focusing the option to
+keep the plan. The locked save re-reads the collection and checks the chosen
+record; unrelated additions survive and a changed target requires fresh review.
+Removing a missing target is a no-write operation with an explicit notice.
+
+The acceptance checks are:
 
 - Ask for calm, explicit confirmation.
 - Remove only the chosen booking.
@@ -177,6 +206,8 @@ preserving the activity identity and the rest of the plan. The old slot remains
 booked until the replacement is confirmed.
 
 ### Milestone 6C - Plan-change reconciliation
+
+Status: removal checks verified; rescheduling checks remain pending.
 
 Verify that removal and rescheduling update persistence, available slots, the
 Home calendar, and the Milestone 4 summary without disturbing unrelated
