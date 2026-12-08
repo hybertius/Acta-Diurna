@@ -77,13 +77,15 @@ can be upcoming without contributing to this week's count or calendar marks.
 Counts above seven are valid. Clearer wording remains a possible improvement,
 not a reason to change the meaning of the count.
 
-## 8. The interface mixes Swedish and English
+## 8. The interface mixed Swedish and English
 
-**Status:** Still open.
+**Status:** Resolved in the 2026-12-08 localisation pass; browser-verified.
 
-Most interface copy is Swedish; the weekly summary is English. The proposed
-next product pass is English-first localisation, including dates, accessible
-names and announcements, without silently translating attributed source text.
+English is now the default interface, with a Swedish language choice available
+on every screen. Interface messages, dates, accessible names, announcements and
+weekly summary copy use the chosen locale. Source excerpts and personal writing
+remain unchanged. Simplified Chinese remains a future locale, not a partially
+translated option.
 
 ## Verification
 
@@ -103,3 +105,16 @@ Sunday-to-Monday refresh, expired-time rejection, and the principal screens in
 320- and 375-pixel frames. No unexpected browser errors appeared after reload.
 Existing regular-origin user data was not changed. No public submission or
 external integration was performed.
+
+The subsequent localisation pass added browser checks for switching languages
+during a multilingual draft, time selection, activity selection and booking
+review; original words, choices and recommendation order stayed intact. Keyboard
+switching retained visible focus and updated document language and announcements.
+Reload preserved the locale and collections. A simulated locale-save failure
+left the chosen language active with a warning. English and Swedish export
+payloads retained original words and attribution; the test intercepted the
+payload rather than checking a saved operating-system file.
+
+Both locales were checked across the main screens at 320, 375 and 1280 pixels,
+with no horizontal overflow in 60 layout checks. Desktop and mobile screenshots
+were also inspected. No unexpected browser errors appeared after reload.

@@ -20,9 +20,10 @@ Run `node --test tests/reliability.test.mjs`; see the README for browser
 requirements and the known-quirks record for verification scope and remaining
 limits. No public sharing, accounts, notifications or live calendar were added.
 
-The proposed next product pass is English-first localisation, with attributed
-source material kept separate from interface copy. Plan flexibility remains a
-separate planned capability, not a prerequisite for that language work.
+The English-first localisation pass is implemented and browser-verified.
+English is the default; Swedish remains a selectable locale, including the
+weekly summary. Attributed source material stays separate from interface copy.
+Plan flexibility remains a separate planned capability.
 
 ## Milestone 4 - Weekly Guidance
 
@@ -75,10 +76,9 @@ The guidance function:
   feels.
 - Does not prevent or discourage another booking.
 
-4B itself remains domain-only and side-effect-free. Milestone 4D calls it when
-rendering Home; the resulting English summary is currently visible in the
-otherwise Swedish interface. Milestone 7 will bring the rest of the interface
-into English while preserving the planner's calm tone.
+4B itself remains domain-only and side-effect-free, with canonical English
+output. The planning screen now localises its presentation through the
+Milestone 7 catalogue, including the weekly heading, label and guidance.
 
 ## Milestone 4C - Presentation
 
@@ -185,20 +185,27 @@ state.
 
 ## Milestone 7 - English Language Consistency
 
-Make English the canonical user-facing language and remove the temporary
-English/Swedish mix.
+Status: complete and browser-verified, 2026-12-08.
 
-The milestone should:
+English is the default interface, and Swedish is a complete selectable locale.
+The shared catalogue separates interface messages from attributed material.
+Switching language keeps drafts and valid booking choices; no existing stored
+collection changes shape. The original planner recommendation order is fixed
+independently of translated activity names.
+
+The acceptance checks are:
 
 - Translate all visible interface copy, including booking, recommendations,
   calendar labels, empty states, errors, and weekly guidance.
-- Set the document language and use consistent English date and time formatting.
-- Keep accessible names, validation messages, and announcements in English.
+- Set the document language and format dates and times for the selected locale.
+- Keep accessible names, validation messages and announcements in that locale,
+  with English as the default.
 - Preserve the existing calm, non-judgmental voice and domain/display-copy
   boundary.
 - Leave planner behavior, booking flow, and stored-data shape unchanged.
-- Verify the key screens and booking flow in the browser at desktop and mobile
-  widths, with no remaining Swedish UI strings.
+- Verify the key screens and booking flow in both locales at desktop and mobile
+  widths, with no unintended mixed interface copy; language names, original
+  excerpts and personal writing retain their own words.
 
 This is product-language work, not a new planner capability.
 
@@ -213,8 +220,8 @@ and machine-learning recommendations remain separate product decisions.
 The original planner sequence was 4A facts, 4B meaning, 4C presentation and
 4D Home integration, followed by 4E verification and Milestone 5 back
 navigation. Those layers now sit within the Cairns-front structure. The
-current checkpoint above proposes Milestone 7 language work next; Milestone 6
-plan flexibility remains separate. External integration is still undecided.
+current checkpoint above records Milestone 7 language work; Milestone 6 plan
+flexibility remains separate. External integration is still undecided.
 
 This preserves the useful separation of:
 

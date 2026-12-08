@@ -3,8 +3,9 @@
 A local prototype for a quiet place in the day: encounter a small Cairns
 excerpt, fetch another, keep it privately, or write a stone of your own.
 The training planner remains a separate path, alongside links to the archive
-and its guide. Swedish navigation and the existing forest-and-paper palette
-carry the prototype; source excerpts remain in their original language.
+and its guide. English is the default interface, with Swedish available from
+the language choice. The forest-and-paper palette stays; source excerpts and
+personal notes remain in their original words.
 
 ## Temporally adjacent, not daily
 
@@ -21,12 +22,12 @@ still apply.
 
 ## What works
 
-- **Dagen:** three attributed, bundled excerpts; manual browsing and private saving.
-- **Min hög:** saved excerpts and personal notes, deletion with an in-page
-  confirmation, and a plain-text export that keeps source attribution.
-- **Planera:** the existing sample activity flow, with back navigation and
+- **Home / Dagen:** three attributed excerpts; manual browsing and private saving.
+- **My pile / Min hög:** saved excerpts and personal notes, deletion with an
+  in-page confirmation, and a plain-text export that keeps source attribution.
+- **Planning / Planera:** the sample activity flow, with back navigation and
   selection preservation. Existing saved bookings and preferences are retained.
-- **Stigarna:** links to the original Cairns archive and wiki, with an explicit
+- **Paths / Stigarna:** links to the original Cairns archive and wiki, with an explicit
   distinction between those places and a possible future shared mountain.
 
 There is no connected public mountain, publishing flow, account, notification
@@ -49,12 +50,32 @@ An unsaved draft survives navigation within the open app, not a page reload.
 Available times and activities are sample data. Local storage is not a promise
 that the application itself can be reloaded offline.
 
+## Interface language
+
+Choose **English** or **Svenska** in the shared header. English is the default;
+the chosen locale is saved separately in `acta-diurna.locale.v1`. Other open
+tabs keep their current language until you change it there or reload. A failed
+preference save leaves the chosen language active for the visit, with a warning.
+
+Changing language preserves the current route, valid booking choices, draft
+and stored collections. Excerpts, titles, authors, source links and personal
+words are never translated by this control. Export headings follow the locale;
+the exported words and attribution stay original, with ISO saved timestamps.
+Dates use `en-GB` or `sv-SE`, times remain 24-hour, and weeks still start Monday.
+
+Interface copy lives in `src/scripts/locale.js`. Planner display metadata refers
+to message keys; fixed tie-breaking keeps recommendations independent of the
+language. No localisation library or build step is added. Simplified Chinese
+remains a future pass, not an available locale yet.
+
 ## Reliability checks
 
 Run `node --test tests/reliability.test.mjs` with Node.js 24. No dependency
 installation is needed. The tests execute the application logic in isolated
-browser-like contexts sharing storage and a lock queue; actual browser checks
-are still needed for rendering, keyboard focus and native cross-tab events.
+browser-like contexts sharing storage and a lock queue. They also cover locale
+catalogue parity, language persistence and failure states, translated screens,
+draft/selection preservation and unchanged recommendation order. Actual browser
+checks are still needed for rendering, keyboard focus and native cross-tab events.
 
 Private stones and bookings are updated under same-origin Web Locks, using the
 existing storage keys and formats. Use a browser with Web Locks on HTTPS or

@@ -1,4 +1,4 @@
-function renderWeeklySummary(summary, guidance) {
+function renderWeeklySummary(summary, guidance, heading) {
   const validSummary =
     summary !== null &&
     typeof summary === "object" &&
@@ -20,7 +20,7 @@ function renderWeeklySummary(summary, guidance) {
 
   return `
     <section class="weekly-summary">
-      <h3 class="weekly-summary__heading">This week</h3>
+      <h3 class="weekly-summary__heading">${heading}</h3>
       <div class="weekly-summary__facts">
         <p class="weekly-summary__count">${summary.activitiesThisWeek}</p>
         <p class="weekly-summary__label">${summary.label}</p>

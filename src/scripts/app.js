@@ -1,9 +1,11 @@
 import { trainingPlannerDomain as domain } from "./domain.js";
 import { renderWeeklySummary } from "./weekly-summary.js";
+import { locales, translate } from "./locale.js";
 
 const STORAGE_KEY = "training-planner.scheduled-activities.v1";
 const PREFERENCES_STORAGE_KEY = "training-planner.user-preferences.v1";
 const STONES_STORAGE_KEY = "acta-diurna.stones.v1";
+const LOCALE_STORAGE_KEY = "acta-diurna.locale.v1";
 const landings = [
   {
     id: "size",
@@ -34,6 +36,7 @@ const statusRegion = document.querySelector("#app-status");
 let startupStorageWarning = null;
 let startupPreferencesWarning = null;
 let startupStonesWarning = null;
+let startupLocaleWarning = null;
 let stonesReadable = true;
 
 if (
@@ -46,6 +49,8 @@ if (
 
 const { activityGroups } = domain;
 const state = {
+  locale: loadLocale(),
+  localeWarning: startupLocaleWarning,
   saving: false,
   screen: "home",
   selectedTimeId: null,
@@ -63,6 +68,38 @@ const state = {
   removingStoneId: null,
 };
 let renderedTimeContext = "";
+
+function loadLocale() {
+  try {
+    const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    return Object.prototype.hasOwnProperty.call(locales, saved) ? saved : "en";
+  } catch (error) {
+    console.error("Unable to read the language preference.", error);
+    startupLocaleWarning = "locale.readWarning";
+    return "en";
+  }
+}
+
+function t(key, values) {
+  return translate(state.locale, key, values);
+}
+
+function changeLocale(locale) {
+  if (state.saving || !Object.prototype.hasOwnProperty.call(locales, locale)) return;
+  const preferences = appRoot.querySelector(".activity-context__preferences");
+  if (preferences instanceof HTMLDetailsElement) state.preferencesPanelOpen = preferences.open;
+  state.locale = locale;
+  try {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    state.localeWarning = null;
+  } catch (error) {
+    console.error("Unable to save the language preference.", error);
+    state.localeWarning = "locale.saveWarning";
+  }
+  render();
+  statusRegion.textContent = t(state.localeWarning ?? "locale.changed");
+  focusTarget("#interface-language");
+}
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -118,7 +155,7 @@ function loadStones() {
   } catch (error) {
     console.error("Unable to read private stones.", error);
     stonesReadable = false;
-    startupStonesWarning = "Din hög gick inte att läsa. Inget har skrivits över. Spara inte mer här förrän webbläsarens lagring har kontrollerats.";
+    startupStonesWarning = "warning.stonesRead";
     return [];
   }
 }
@@ -132,14 +169,14 @@ async function saveStones(update) {
   } catch (error) {
     console.error("Unable to save private stones.", error);
     state.stonesWarning = error.message === "storage-lock-unavailable"
-      ? "Säker sparning kräver en webbläsare med Web Locks via HTTPS eller localhost. Texten finns kvar här; kopiera den innan du lämnar sidan."
-      : "Det gick inte att läsa eller spara din hög. Inget har skrivits över. Texten finns kvar här; kopiera den innan du lämnar sidan.";
+      ? "warning.stonesLock"
+      : "warning.stonesSave";
     return false;
   }
 }
 
 function renderStonesWarning() {
-  return `<div data-stones-warning>${state.stonesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(state.stonesWarning)}</p>` : ""}</div>`;
+  return `<div data-stones-warning>${state.stonesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.stonesWarning))}</p>` : ""}</div>`;
 }
 
 function renderCairnMark() {
@@ -151,7 +188,7 @@ function renderCairnMark() {
 }
 
 function renderFooter() {
-  return `<footer class="page-footer"><span>Acta Diurna</span><span>Inget behöver lämnas efter ett besök.</span></footer>`;
+  return `<footer class="page-footer"><span>Acta Diurna</span><span>${t("app.footer")}</span></footer>`;
 }
 
 function navigate(screen, { replace = false } = {}) {
@@ -183,7 +220,7 @@ function loadScheduledActivities() {
     return readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
   } catch (error) {
     console.error("Unable to load saved activities.", error);
-    startupStorageWarning = "Det gick inte att läsa sparad planering. Inget skrivs över. Kontrollera webbläsarens lagring innan du sparar igen.";
+    startupStorageWarning = "warning.planRead";
     return [];
   }
 }
@@ -233,7 +270,7 @@ function loadUserPreferences() {
     };
   } catch (error) {
     console.error("Unable to load saved user preferences.", error);
-    startupPreferencesWarning = "Det gick inte att läsa sparade preferenser. Dina val kan behöva anges igen.";
+    startupPreferencesWarning = "warning.preferencesRead";
     return getDefaultUserPreferences();
   }
 }
@@ -248,7 +285,7 @@ function saveUserPreferences(preferences) {
     return true;
   } catch (error) {
     console.error("Unable to save user preferences.", error);
-    state.preferencesWarning = "Det gick inte att spara preferenserna. Kontrollera webbläsarens lagring och försök igen.";
+    state.preferencesWarning = "warning.preferencesSave";
     return false;
   }
 }
@@ -261,12 +298,12 @@ async function saveScheduledActivities(update) {
   } catch (error) {
     console.error("Unable to save the scheduled activity.", error);
     state.storageWarning = error.message === "slot-unavailable"
-      ? "Den tiden är inte längre ledig. Välj en annan tid."
+      ? "warning.slotUnavailable"
       : error.message === "plan-changed"
-        ? "Planen har ändrats i en annan flik. Kontrollera den och försök igen. Inget har tagits bort."
+        ? "warning.planChanged"
         : error.message === "storage-lock-unavailable"
-          ? "Säker sparning kräver en webbläsare med Web Locks via HTTPS eller localhost. Planen har inte sparats."
-          : "Det gick inte att läsa eller spara planeringen. Inget skrivs över. Kontrollera webbläsarens lagring och försök igen.";
+          ? "warning.planLock"
+          : "warning.planSave";
     return false;
   }
 }
@@ -298,8 +335,8 @@ function invalidateSelectedTime() {
   state.selectedTimeId = null;
   state.selectedActivityId = null;
   resetBookingContext();
-  state.storageWarning = "Den tiden är inte längre ledig. Välj en annan tid.";
-  statusRegion.textContent = state.storageWarning;
+  state.storageWarning = "warning.slotUnavailable";
+  statusRegion.textContent = t(state.storageWarning);
   if (planningScreens.includes(state.screen)) state.screen = "times";
 }
 
@@ -312,13 +349,13 @@ function refreshStoredState() {
   } catch (error) {
     console.error("Unable to refresh private stones.", error);
     stonesReadable = false;
-    state.stonesWarning = "Din hög gick inte att läsa. Inget skrivs över. Texten du skriver finns kvar här.";
+    state.stonesWarning = "warning.stonesRefresh";
   }
   try {
     state.scheduledActivities = readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
   } catch (error) {
     console.error("Unable to refresh scheduled activities.", error);
-    state.storageWarning = "Det gick inte att läsa sparad planering. Inget skrivs över. Kontrollera webbläsarens lagring innan du sparar igen.";
+    state.storageWarning = "warning.planRead";
   }
 }
 
@@ -334,7 +371,7 @@ function refreshVisibleState() {
   if (previous === current && renderedTimeContext === getTimeContext()) return;
   if (state.screen === "write") {
     const warning = appRoot.querySelector("[data-stones-warning]");
-    warning.textContent = state.stonesWarning ?? "";
+    warning.textContent = state.stonesWarning ? t(state.stonesWarning) : "";
     warning.className = state.stonesWarning ? "storage-warning" : "";
     warning.setAttribute("role", "alert");
     appRoot.querySelector('#stone-form button[type="submit"]').disabled = !state.draft.trim() || !stonesReadable;
@@ -352,13 +389,22 @@ function refreshVisibleState() {
   else focusTarget("section h2");
 }
 
+function formatDate(date, options) {
+  return new Intl.DateTimeFormat(locales[state.locale].dateLocale, options).format(date);
+}
+
 function formatWeekday(dateKey, options = { weekday: "long" }) {
-  const label = new Intl.DateTimeFormat("sv-SE", options).format(domain.dateFromKey(dateKey));
-  return label.charAt(0).toLocaleUpperCase("sv-SE") + label.slice(1);
+  const label = formatDate(domain.dateFromKey(dateKey), options);
+  return label.charAt(0).toLocaleUpperCase(state.locale) + label.slice(1);
+}
+
+function formatTime(time) {
+  const [hour, minute] = time.split(":").map(Number);
+  return formatDate(new Date(2000, 0, 1, hour, minute), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 function formatActivityDetails(activity) {
-  return `${activity.durationMinutes} min · ${activity.environment} · ${activity.equipment}`;
+  return t("activity.details", { minutes: activity.durationMinutes, environment: t(activity.environment), equipment: t(activity.equipment) });
 }
 
 function getUpcomingActivity() {
@@ -372,25 +418,31 @@ function getUpcomingActivity() {
 
 function renderHeader() {
   const current = planningScreens.includes(state.screen) ? "planner" : state.screen === "write" ? "pile" : state.screen;
-  const links = [["home", "Dagen"], ["pile", "Min hög"], ["planner", "Planera"], ["paths", "Stigarna"]];
-  const back = { times: ["planner", "Till planeringen"], activities: ["times", "Till tiderna"], confirmation: ["activities", "Till aktiviteterna"] }[state.screen];
+  const links = ["home", "pile", "planner", "paths"];
+  const back = { times: "planner", activities: "times", confirmation: "activities" }[state.screen];
   return `
     <header class="screen-header">
-      <h1 id="screen-title"><button class="brand" type="button" data-action="navigate" data-screen="home" aria-label="Acta Diurna — till dagen">
-        ${renderCairnMark()}<span>Acta Diurna<small>En plats för det som landar</small></span>
+      <h1 id="screen-title"><button class="brand" type="button" data-action="navigate" data-screen="home" aria-label="${t("app.homeLabel")}">
+        ${renderCairnMark()}<span>Acta Diurna<small>${t("app.tagline")}</small></span>
       </button></h1>
-      <nav class="top-navigation" aria-label="Huvudnavigation">
-        ${links.map(([screen, label]) => `<button type="button" data-action="navigate" data-screen="${screen}" ${current === screen ? 'aria-current="page"' : ""}>${label}</button>`).join("")}
-      </nav>
+      <div class="header-controls">
+        <nav class="top-navigation" aria-label="${t("app.navigation")}">
+          ${links.map((screen) => `<button type="button" data-action="navigate" data-screen="${screen}" ${current === screen ? 'aria-current="page"' : ""}>${t(`nav.${screen}`)}</button>`).join("")}
+        </nav>
+        <label class="locale-picker" for="interface-language">${t("locale.label")}
+          <select id="interface-language">${Object.entries(locales).map(([locale, details]) => `<option value="${locale}" lang="${locale}" ${state.locale === locale ? "selected" : ""}>${details.name}</option>`).join("")}</select>
+        </label>
+      </div>
     </header>
-    ${back ? `<div class="back-row"><button class="text-action" type="button" data-action="back" data-screen="${back[0]}"><span aria-hidden="true">←</span> ${back[1]}</button></div>` : ""}
+    ${state.localeWarning ? `<p class="storage-warning" role="alert">${t(state.localeWarning)}</p>` : ""}
+    ${back ? `<div class="back-row"><button class="text-action" type="button" data-action="back" data-screen="${back}"><span aria-hidden="true">←</span> ${t(`back.${back}`)}</button></div>` : ""}
   `;
 }
 
 function renderStorageWarning() {
   return [state.storageWarning, state.preferencesWarning]
     .filter(Boolean)
-    .map((warning) => `<p class="storage-warning" role="alert">${warning}</p>`)
+    .map((warning) => `<p class="storage-warning" role="alert">${escapeHtml(t(warning))}</p>`)
     .join("");
 }
 
@@ -403,22 +455,24 @@ function focusTarget(selector) {
 
 function renderCalendar() {
   const monday = domain.startOfWeek(new Date());
-  const labels = ["Mån", "Tis", "Ons", "Tor", "Fre", "Lör", "Sön"];
+  const days = [0, 1, 2, 3, 4, 5, 6];
 
   return `
-    <section class="week-calendar" aria-label="Den här veckan">
-      <h3>Den här veckan</h3>
+    <section class="week-calendar" aria-label="${t("week.heading")}">
+      <h3>${t("week.heading")}</h3>
       <div class="week-calendar__days">
-        ${labels
-          .map((label, index) => {
+        ${days
+          .map((index) => {
             const date = new Date(monday);
             date.setDate(monday.getDate() + index);
             const dateKey = domain.localDateKey(date);
+            const label = formatWeekday(dateKey, { weekday: "short" });
+            const fullDate = formatWeekday(dateKey, { weekday: "long", day: "numeric", month: "long" });
             const hasActivity = state.scheduledActivities.some(
               (scheduled) => scheduled.date === dateKey,
             );
             return `
-              <div class="week-calendar__day" aria-label="${label} ${date.getDate()}${hasActivity ? ", aktivitet planerad" : ""}">
+              <div class="week-calendar__day" aria-label="${hasActivity ? t("week.dayLabel", { date: fullDate }) : fullDate}">
                 <span class="week-calendar__label">${label}</span>
                 <span class="week-calendar__date">${date.getDate()}</span>
                 <span class="week-calendar__marker${hasActivity ? " is-active" : ""}" aria-hidden="true"></span>
@@ -429,7 +483,7 @@ function renderCalendar() {
       </div>
       <p class="week-calendar__legend">
         <span class="week-calendar__marker is-active" aria-hidden="true"></span>
-        <span>Planerad aktivitet</span>
+        <span>${t("week.planned")}</span>
       </p>
     </section>
   `;
@@ -441,42 +495,42 @@ function renderHomeScreen() {
   const upcoming = getUpcomingActivity();
   const activity = upcoming ? getActivity(upcoming.activityId) : null;
   const today = new Date();
-  const dateLabel = new Intl.DateTimeFormat("sv-SE", { weekday: "long", day: "numeric", month: "long" }).format(today);
+  const dateLabel = formatDate(today, { weekday: "long", day: "numeric", month: "long" });
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="day-screen" aria-labelledby="home-heading">
       <div class="day-introduction">
         <div>
-          <p class="eyebrow"><time datetime="${domain.localDateKey(today)}">${dateLabel}</time></p>
-          <h2 id="home-heading" tabindex="-1">Lite plats<br>för dagen.</h2>
-          <p class="intro-copy">För det du planerar, det du upptäcker<br class="desktop-break"> och det som råkar landa.</p>
-          <button class="text-action" type="button" data-action="navigate" data-screen="write">Skriv en egen sten <span aria-hidden="true">↗</span></button>
+          <p class="eyebrow"><time datetime="${domain.localDateKey(today)}">${escapeHtml(dateLabel)}</time></p>
+          <h2 id="home-heading" tabindex="-1">${escapeHtml(t("home.titleFirst"))}<br>${escapeHtml(t("home.titleLast"))}</h2>
+          <p class="intro-copy">${escapeHtml(t("home.introFirst"))}<br class="desktop-break"> ${escapeHtml(t("home.introLast"))}</p>
+          <button class="text-action" type="button" data-action="navigate" data-screen="write">${escapeHtml(t("action.write"))} <span aria-hidden="true">↗</span></button>
         </div>
-        <figure class="day-landscape"><img src="../assets/2.png" width="1024" height="1536" alt="Ett litet stenröse vid en stig som leder mot havet."><figcaption>En stig, inte en uppgift.</figcaption></figure>
+        <figure class="day-landscape"><img src="../assets/2.png" width="1024" height="1536" alt="${escapeHtml(t("home.imageAlt"))}"><figcaption>${escapeHtml(t("home.imageCaption"))}</figcaption></figure>
       </div>
       <div class="day-content">
         <article class="landing-card" aria-labelledby="landing-heading">
-          <div class="section-label"><h3 id="landing-heading">Dagens landning</h3><span>Från Cairns</span></div>
+          <div class="section-label"><h3 id="landing-heading">${escapeHtml(t("home.landing"))}</h3><span>${escapeHtml(t("home.from"))}</span></div>
           <blockquote lang="en">${escapeHtml(landing.text)}</blockquote>
-          <p class="stone-credit">${escapeHtml(landing.author)} · <a href="${landing.url}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(landing.title)}</a> <span>(utdrag)</span></p>
+          <p class="stone-credit">${escapeHtml(landing.author)} · <a href="${escapeHtml(landing.url)}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(landing.title)}</a> <span>(${escapeHtml(t("home.excerpt"))})</span></p>
           <div class="landing-actions">
-            <button class="quiet-action" type="button" data-action="keep-landing" ${kept || !stonesReadable ? "disabled" : ""}>${kept ? "Ligger i din hög" : "Behåll i min hög"}</button>
-            <button class="text-action" type="button" data-action="next-landing">Hämta en annan <span aria-hidden="true">↻</span></button>
+            <button class="quiet-action" type="button" data-action="keep-landing" ${kept || !stonesReadable ? "disabled" : ""}>${escapeHtml(t(kept ? "home.kept" : "home.keep"))}</button>
+            <button class="text-action" type="button" data-action="next-landing">${escapeHtml(t("home.another"))} <span aria-hidden="true">↻</span></button>
           </div>
-          <p class="prototype-note">Ett lokalt urval av tre stenar. Ingen direktanslutning till berget.</p>
+          <p class="prototype-note">${escapeHtml(t("home.selectionNote"))}</p>
           ${renderStonesWarning()}
         </article>
-        <aside class="day-aside" aria-label="Andra vägar genom dagen">
+        <aside class="day-aside" aria-label="${escapeHtml(t("home.otherPaths"))}">
           <article class="day-plan">
-            <p class="eyebrow">Din dag</p>
-            <h3>${activity ? escapeHtml(activity.name) : "Dagen är fortfarande din."}</h3>
-            <p>${activity ? `${formatWeekday(upcoming.date, { weekday: "long", day: "numeric", month: "short" })} · ${upcoming.time}<br>${formatActivityDetails(activity)}` : "Vill du ge något en tid finns planeringen här."}</p>
-            <button class="text-action" type="button" data-action="navigate" data-screen="planner">Till planeringen <span aria-hidden="true">→</span></button>
+            <p class="eyebrow">${escapeHtml(t("home.yourDay"))}</p>
+            <h3>${activity ? escapeHtml(t(activity.name)) : escapeHtml(t("home.dayIsYours"))}</h3>
+            <p>${activity ? `${escapeHtml(formatWeekday(upcoming.date, { weekday: "long", day: "numeric", month: "short" }))} · ${escapeHtml(formatTime(upcoming.time))}<br>${formatActivityDetails(activity)}` : escapeHtml(t("home.planningHint"))}</p>
+            <button class="text-action" type="button" data-action="navigate" data-screen="planner">${escapeHtml(t("home.toPlanning"))} <span aria-hidden="true">→</span></button>
           </article>
           <article class="pile-invitation">
             ${renderCairnMark()}
-            <div><h3>Din egen lilla hög</h3><p>Egna ord och sådant du vill behålla. Bara här, hos dig.</p>
-              <button class="text-action" type="button" data-action="navigate" data-screen="pile">Titta in <span aria-hidden="true">→</span></button>
+            <div><h3>${escapeHtml(t("home.pileTitle"))}</h3><p>${escapeHtml(t("home.pileHint"))}</p>
+              <button class="text-action" type="button" data-action="navigate" data-screen="pile">${escapeHtml(t("home.visitPile"))} <span aria-hidden="true">→</span></button>
             </div>
           </article>
         </aside>
@@ -491,22 +545,22 @@ function renderPileScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="reading-screen" aria-labelledby="pile-heading">
-      <p class="eyebrow">Privat · den här webbläsaren</p>
-      <div class="page-title-row"><h2 id="pile-heading" tabindex="-1">Min lilla hög.</h2><button class="quiet-action" type="button" data-action="navigate" data-screen="write">Skriv en egen sten</button></div>
-      <p class="intro-copy">Inte allt som hände. Bara det du ville lägga här.</p>
+      <p class="eyebrow">${escapeHtml(t("pile.private"))}</p>
+      <div class="page-title-row"><h2 id="pile-heading" tabindex="-1">${escapeHtml(t("pile.title"))}</h2><button class="quiet-action" type="button" data-action="navigate" data-screen="write">${escapeHtml(t("action.write"))}</button></div>
+      <p class="intro-copy">${escapeHtml(t("pile.intro"))}</p>
       ${renderStonesWarning()}
       ${state.stones.length ? `<div class="stone-list">${state.stones.map((stone) => {
         const source = landings.find((landing) => landing.id === stone.sourceId);
         return `<article class="kept-stone">
-          <p class="eyebrow">${stone.kind === "own" ? "Dina ord" : `Från Cairns · ${escapeHtml(source.author)}`} <span class="stone-date">${new Intl.DateTimeFormat("sv-SE", { day: "numeric", month: "short", year: "numeric" }).format(new Date(stone.createdAt))}</span></p>
+          <p class="eyebrow">${stone.kind === "own" ? escapeHtml(t("pile.ownWords")) : `${escapeHtml(t("home.from"))} · ${escapeHtml(source.author)}`} <span class="stone-date">${escapeHtml(formatDate(new Date(stone.createdAt), { day: "numeric", month: "short", year: "numeric" }))}</span></p>
           <p class="stone-text" ${source ? 'lang="en"' : ""}>${escapeHtml(stone.text)}</p>
-          <div class="stone-bottom">${source ? `<a href="${source.url}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(source.title)} <span aria-hidden="true">↗</span></a>` : '<span class="muted">Sparad privat. Inte inskickad.</span>'}
-            ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="Ta bort stenen: ${escapeHtml(stone.text.slice(0, 60))}">Ta bort</button>` : ""}
+          <div class="stone-bottom">${source ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(source.title)} <span aria-hidden="true">↗</span></a>` : `<span class="muted">${escapeHtml(t("pile.privateNote"))}</span>`}
+            ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="${escapeHtml(t('pile.removeLabel',{text:stone.text.slice(0,60)}))}">${escapeHtml(t("action.remove"))}</button>` : ""}
           </div>
-          ${state.removingStoneId === stone.id ? `<div class="stone-removal" role="group" aria-label="Ta bort den här stenen?"><p>Ta bort den här stenen från din hög? Det går inte att ångra.</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-removal">Behåll stenen</button><button class="text-action" type="button" data-action="confirm-removal">Ja, ta bort</button></div></div>` : ""}
+          ${state.removingStoneId === stone.id ? `<div class="stone-removal" role="group" aria-label="${escapeHtml(t("pile.removeQuestion"))}"><p>${escapeHtml(t("pile.removePrompt"))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-removal">${escapeHtml(t("pile.keep"))}</button><button class="text-action" type="button" data-action="confirm-removal">${escapeHtml(t("pile.confirmRemove"))}</button></div></div>` : ""}
         </article>`;
-      }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>Här får något ligga kvar.</h3><p>En egen tanke. Någon annans ord.<br>Du väljer om något ska följa med.</p><button class="text-action" type="button" data-action="navigate" data-screen="home">Till dagens landning <span aria-hidden="true">→</span></button></div>`}
-      <div class="privacy-note"><p>Din hög sparas bara i den här webbläsaren. Den skickas ingenstans, men kan försvinna om webbläsarens data rensas.</p>${state.stones.length ? '<button class="quiet-action" type="button" data-action="export-stones">Hämta en textkopia</button>' : ""}</div>
+      }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>${escapeHtml(t("pile.emptyTitle"))}</h3><p>${escapeHtml(t("pile.emptyFirst"))}<br>${escapeHtml(t("pile.emptyLast"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))} <span aria-hidden="true">→</span></button></div>`}
+      <div class="privacy-note"><p>${escapeHtml(t("pile.storageNote"))}</p>${state.stones.length ? `<button class="quiet-action" type="button" data-action="export-stones">${escapeHtml(t("action.export"))}</button>` : ""}</div>
     </section>
     ${renderFooter()}
   `;
@@ -517,16 +571,16 @@ function renderWriteScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="reading-screen writing-screen" aria-labelledby="write-heading">
-      <button class="text-action" type="button" data-action="navigate" data-screen="pile"><span aria-hidden="true">←</span> Till min hög</button>
-      <p class="eyebrow">Dina ord · din egen plats</p>
-      <h2 id="write-heading" tabindex="-1">Något stannade kvar.</h2>
-      <p class="intro-copy">Det behöver inte bli en berättelse.</p>
+      <button class="text-action" type="button" data-action="navigate" data-screen="pile"><span aria-hidden="true">←</span> ${escapeHtml(t("back.pile"))}</button>
+      <p class="eyebrow">${escapeHtml(t("write.eyebrow"))}</p>
+      <h2 id="write-heading" tabindex="-1">${escapeHtml(t("write.title"))}</h2>
+      <p class="intro-copy">${escapeHtml(t("write.intro"))}</p>
       <form id="stone-form" class="stone-form">
-        <label for="stone-text">Vad vill du lägga här?</label>
-        <textarea id="stone-text" name="text" maxlength="4000" rows="7" aria-describedby="stone-help" placeholder="Jag lade märke till…">${escapeHtml(state.draft)}</textarea>
-        <p id="stone-help">Sparas privat i din hög, bara när du väljer det. Inget skickas till berget.</p>
+        <label for="stone-text">${escapeHtml(t("write.label"))}</label>
+        <textarea id="stone-text" name="text" maxlength="4000" rows="7" aria-describedby="stone-help" placeholder="${escapeHtml(t("write.placeholder"))}">${escapeHtml(state.draft)}</textarea>
+        <p id="stone-help">${escapeHtml(t("write.help"))}</p>
         ${renderStonesWarning()}
-        <div class="form-actions"><button class="solid-action" type="submit" ${!state.draft.trim() || !stonesReadable ? "disabled" : ""}>Lägg i min hög</button><button class="text-action" type="button" data-action="navigate" data-screen="home">Till dagen</button></div>
+        <div class="form-actions"><button class="solid-action" type="submit" ${!state.draft.trim() || !stonesReadable ? "disabled" : ""}>${escapeHtml(t("write.save"))}</button><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))}</button></div>
       </form>
     </section>
     ${renderFooter()}
@@ -538,15 +592,15 @@ function renderPathsScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="reading-screen" aria-labelledby="paths-heading">
-      <p class="eyebrow">Några vägar vidare</p>
-      <h2 id="paths-heading" tabindex="-1">Samma landskap.<br>Flera stigar.</h2>
-      <p class="intro-copy">Du behöver inte känna hela kartan för att gå en bit.</p>
+      <p class="eyebrow">${escapeHtml(t("paths.eyebrow"))}</p>
+      <h2 id="paths-heading" tabindex="-1">${escapeHtml(t("paths.titleFirst"))}<br>${escapeHtml(t("paths.titleLast"))}</h2>
+      <p class="intro-copy">${escapeHtml(t("paths.intro"))}</p>
       <div class="paths-layout">
-        <img class="paths-landscape" src="../assets/1.png" width="1024" height="1536" alt="En stilla skogsstig mellan mossa, sten och träd." loading="lazy">
+        <img class="paths-landscape" src="../assets/1.png" width="1024" height="1536" alt="${escapeHtml(t("paths.imageAlt"))}" loading="lazy">
         <div class="path-list">
-          <article><p class="eyebrow">Läsa & vandra</p><h3>Cairns</h3><p>De bevarade mötena, tankarna och omvägarna. Följ en tråd, eller välj en annan.</p><a href="https://hybertius.github.io/lore-cairns/archive/" target="_blank" rel="noopener noreferrer">Besök arkivet <span aria-hidden="true">↗</span></a></article>
-          <article><p class="eyebrow">Hitta fotfäste</p><h3>En karta bredvid</h3><p>Wikin ger sammanhang och vägar in. En följeslagare när du vill, ingen introduktion att klara av.</p><a href="https://hybertius.github.io/L.O.R.E-Cairns-Wiki/getting-started.html" target="_blank" rel="noopener noreferrer">Öppna guiden <span aria-hidden="true">↗</span></a></article>
-          <article><p class="eyebrow">En tanke för senare</p><h3>Berget bredvid</h3><p>En möjlig gemensam plats att erbjuda en egen sten till. En kusin till Cairns, inte samma arkiv.</p><p class="prototype-note">Inte anslutet i den här prototypen. Din privata hög är inte en kö till publicering.</p><button class="text-action" type="button" data-action="navigate" data-screen="pile">Till din egen hög <span aria-hidden="true">→</span></button></article>
+          <article><p class="eyebrow">${escapeHtml(t("paths.archiveEyebrow"))}</p><h3>Cairns</h3><p>${escapeHtml(t("paths.archiveText"))}</p><a href="https://hybertius.github.io/lore-cairns/archive/" target="_blank" rel="noopener noreferrer">${escapeHtml(t("paths.archiveLink"))} <span aria-hidden="true">↗</span></a></article>
+          <article><p class="eyebrow">${escapeHtml(t("paths.guideEyebrow"))}</p><h3>${escapeHtml(t("paths.guideTitle"))}</h3><p>${escapeHtml(t("paths.guideText"))}</p><a href="https://hybertius.github.io/L.O.R.E-Cairns-Wiki/getting-started.html" target="_blank" rel="noopener noreferrer">${escapeHtml(t("paths.guideLink"))} <span aria-hidden="true">↗</span></a></article>
+          <article><p class="eyebrow">${escapeHtml(t("paths.mountainEyebrow"))}</p><h3>${escapeHtml(t("paths.mountainTitle"))}</h3><p>${escapeHtml(t("paths.mountainText"))}</p><p class="prototype-note">${escapeHtml(t("paths.mountainNote"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="pile">${escapeHtml(t("paths.toPile"))} <span aria-hidden="true">→</span></button></article>
         </div>
       </div>
     </section>
@@ -559,33 +613,37 @@ function renderPlannerScreen() {
   const upcoming = getUpcomingActivity();
   const activity = upcoming ? getActivity(upcoming.activityId) : null;
   const weeklyAwareness = domain.getWeeklyAwareness(state.scheduledActivities);
-  const weeklyGuidance = domain.getWeeklyGuidance(weeklyAwareness);
+  const weeklyGuidance = {
+    ...domain.getWeeklyGuidance(weeklyAwareness),
+    message: t(weeklyAwareness.activitiesThisWeek === 1 ? "week.one" : "week.many", { count: weeklyAwareness.activitiesThisWeek }),
+  };
+  const weeklyPresentation = { ...weeklyAwareness, label: t(`week.${weeklyAwareness.label}`) };
   const upcomingTitle = upcoming && activity
-    ? `${formatWeekday(upcoming.date)} ${upcoming.time} · ${activity.name}`
-    : "Inget planerat ännu";
+    ? `${formatWeekday(upcoming.date, { weekday: "long", day: "numeric", month: "short" })} ${formatTime(upcoming.time)} · ${t(activity.name)}`
+    : t("planner.empty");
   const upcomingDetails = upcoming && activity
     ? formatActivityDetails(activity)
-    : "Välj en tid när det passar dig.";
+    : t("planner.emptyHint");
 
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="planner-screen" aria-labelledby="planner-heading">
-      <p class="eyebrow">En praktisk stig</p>
-      <h2 id="planner-heading" tabindex="-1">Lite utrymme i kalendern.</h2>
-      <p class="intro-copy">Planera något när det passar. Det är inte ett mått på dagen.</p>
-      <p class="prototype-note">Tiderna är exempel, inte hämtade från din kalender.</p>
+      <p class="eyebrow">${t("planner.eyebrow")}</p>
+      <h2 id="planner-heading" tabindex="-1">${t("planner.title")}</h2>
+      <p class="intro-copy">${t("planner.intro")}</p>
+      <p class="prototype-note">${t("planner.sampleNote")}</p>
       ${renderCalendar()}
       <article class="upcoming-card">
         <img class="upcoming-card__icon" src="../assets/activity-home.svg" alt="">
         <div class="upcoming-card__content">
-          <p class="upcoming-card__eyebrow">Nästa planerade aktivitet</p>
+          <p class="upcoming-card__eyebrow">${t("planner.upcoming")}</p>
           <p class="upcoming-card__title">${upcomingTitle}</p>
           <p class="upcoming-card__details">${upcomingDetails}</p>
         </div>
       </article>
-      ${renderWeeklySummary(weeklyAwareness, weeklyGuidance)}
+      ${renderWeeklySummary(weeklyPresentation, weeklyGuidance, t("week.heading"))}
       ${renderStorageWarning()}
-      <button class="primary-action" type="button" data-action="show-times">Visa exempel på tider</button>
+      <button class="primary-action" type="button" data-action="show-times">${t("planner.showTimes")}</button>
     </section>
     ${renderFooter()}
   `;
@@ -603,12 +661,12 @@ function renderTimeSlot(slot, selectedTimeId) {
         data-action="select-time"
         data-time-id="${slot.id}"
         aria-pressed="${selected}"
-        aria-label="${dayLabel} ${slot.time}, 30 minuter"
+        aria-label="${t("times.slotLabel", { date: dayLabel, time: formatTime(slot.time), minutes: slot.durationMinutes })}"
       >
         <img class="time-slot-card__icon" src="../assets/activity-time.svg" alt="">
         <span class="time-slot-card__content">
           <span>${dayLabel}</span>
-          <span>${slot.time}</span>
+          <span>${formatTime(slot.time)}</span>
         </span>
         <span class="selection-indicator${selected ? " is-selected" : ""}" aria-hidden="true">
           <img src="../assets/selection-time.svg" alt="">
@@ -625,8 +683,8 @@ function renderTimeScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="time-screen" aria-labelledby="time-heading" data-node-id="197:387">
-      <h2 class="screen-title-pill" id="time-heading" tabindex="-1">${availableSlots.length > 0 ? "Lediga tider" : "Inga lediga tider"}</h2>
-      ${availableSlots.length > 0 ? '<p class="time-screen__hint">Välj en tid som passar dig.</p>' : ""}
+      <h2 class="screen-title-pill" id="time-heading" tabindex="-1">${t(availableSlots.length > 0 ? "times.title" : "times.emptyTitle")}</h2>
+      ${availableSlots.length > 0 ? `<p class="time-screen__hint">${t("times.hint")}</p>` : ""}
       ${renderStorageWarning()}
       ${
         availableSlots.length > 0
@@ -635,15 +693,15 @@ function renderTimeScreen() {
               ${availableSlots.map((slot) => renderTimeSlot(slot, state.selectedTimeId)).join("")}
             </ul>
             <button class="primary-action" type="button" data-action="confirm-time" ${hasSelection ? "" : "disabled"}>
-              Fortsätt
+              ${t("action.continue")}
             </button>
           `
           : `
             <div class="empty-state">
               <img class="empty-state__illustration" src="../assets/empty-state-sloth.png" alt="">
-              <p class="empty-message">Alla exempeltider är bokade. Dina planer finns kvar.</p>
+              <p class="empty-message">${t("times.full")}</p>
             </div>
-            <button class="primary-action" type="button" data-action="reset-plan">Återställ exempelplan</button>
+            <button class="primary-action" type="button" data-action="reset-plan">${t("times.reset")}</button>
           `
       }
     </section>
@@ -657,9 +715,9 @@ function renderContextCapture() {
   const noEquipmentSelected = equipment !== null && equipment.length === 0;
 
   return `
-    <section class="activity-context" aria-label="Valfria förutsättningar">
+    <section class="activity-context" aria-label="${escapeHtml(t("context.label"))}">
       <fieldset class="activity-context__energy">
-        <legend>Hur känns det idag? <span>Valfritt</span></legend>
+        <legend>${t("context.energyQuestion")} <span>${t("context.optional")}</span></legend>
         <div class="activity-context__choices">
           ${Object.entries(domain.energyLabels)
             .map(
@@ -673,7 +731,7 @@ function renderContextCapture() {
                     data-context-field="energy"
                     ${state.energyLevel === value ? "checked" : ""}
                   >
-                  <span>${label}</span>
+                  <span>${t(label)}</span>
                 </label>
               `,
             )
@@ -681,21 +739,21 @@ function renderContextCapture() {
         </div>
       </fieldset>
       <details class="activity-context__preferences" ${state.preferencesPanelOpen ? "open" : ""}>
-        <summary>Sparade preferenser</summary>
-        <p class="activity-context__help">Plats och utrustning sparas på den här enheten och kan ändras vid ett senare tillfälle.</p>
-        <label class="activity-context__label" for="context-location">Föredragen miljö</label>
+        <summary>${t("context.preferences")}</summary>
+        <p class="activity-context__help">${t("context.preferencesHint")}</p>
+        <label class="activity-context__label" for="context-location">${t("context.location")}</label>
         <select id="context-location" data-context-field="location">
-          <option value="" ${location === null ? "selected" : ""}>Ingen preferens</option>
+          <option value="" ${location === null ? "selected" : ""}>${t("context.noPreference")}</option>
           ${Object.entries(domain.locationLabels)
             .map(
               ([value, label]) =>
-                `<option value="${value}" ${location === value ? "selected" : ""}>${label}</option>`,
+                `<option value="${value}" ${location === value ? "selected" : ""}>${t(label)}</option>`,
             )
             .join("")}
         </select>
         <fieldset class="activity-context__equipment">
-          <legend>Utrustning du har tillgång till</legend>
-          <p class="activity-context__help">Välj utrustning, eller lämna allt omarkerat om du inte vill ange det.</p>
+          <legend>${t("context.equipment")}</legend>
+          <p class="activity-context__help">${t("context.equipmentHint")}</p>
           <div class="activity-context__choices">
             ${equipmentOptions
               .map(
@@ -708,7 +766,7 @@ function renderContextCapture() {
                       data-context-field="equipment"
                       ${equipment?.includes(value) ? "checked" : ""}
                     >
-                    <span>${label}</span>
+                    <span>${t(label)}</span>
                   </label>
                 `,
               )
@@ -721,84 +779,88 @@ function renderContextCapture() {
                 data-context-field="equipment"
                 ${noEquipmentSelected ? "checked" : ""}
               >
-              <span>Ingen utrustning</span>
+              <span>${t("equipment.none")}</span>
             </label>
           </div>
         </fieldset>
       </details>
-      <p class="activity-context__note">Energi gäller bara den här bokningen. Matchningar kan påverka vilket pass som föreslås.</p>
+      <p class="activity-context__note">${t("context.note")}</p>
     </section>
   `;
 }
-
-const matchStatusLabels = {
-  match: "Matchar",
-  mismatch: "Skiljer sig",
-  unknown: "Inte jämförd",
-};
 
 function getMatchExplanations(recommendation, selectedTime) {
   const { activity, matchFactors } = recommendation;
   const energyPreference = state.energyLevel;
   const locationPreference = state.userPreferences.location;
   const equipmentPreference = state.userPreferences.equipment;
-  const equipmentLabel = domain.equipmentLabels[activity.requiredEquipment];
+  const translateOptionalLabel = (key) => (key ? t(key) : "");
+  const activityEnergy = translateOptionalLabel(domain.energyLabels[activity.energyLevel]);
+  const selectedEnergy = translateOptionalLabel(domain.energyLabels[energyPreference]);
+  const activityLocation = translateOptionalLabel(domain.locationLabels[activity.location]);
+  const selectedLocation = translateOptionalLabel(domain.locationLabels[locationPreference]);
+  const equipmentLabel = translateOptionalLabel(domain.equipmentLabels[activity.requiredEquipment]);
   const energyDetail =
     matchFactors.energy === "match"
-      ? `Aktivitetens märkning (${domain.energyLabels[activity.energyLevel]}) passar din valda nivå.`
+      ? t("match.energyMatch", { activity: activityEnergy })
       : matchFactors.energy === "mismatch"
-        ? `Aktiviteten är märkt ${domain.energyLabels[activity.energyLevel]}; du valde ${domain.energyLabels[energyPreference]}.`
+        ? t("match.energyMismatch", { activity: activityEnergy, selected: selectedEnergy })
         : energyPreference === null
           ? activity.energyLevel === null
-            ? "Ingen nivå vald och aktiviteten saknar energimärkning."
-            : `Ingen energinivå vald. Aktiviteten är märkt ${domain.energyLabels[activity.energyLevel]}.`
-          : "Aktiviteten saknar energimärkning.";
+            ? t("match.energyNeither")
+            : t("match.energyNotChosen", { activity: activityEnergy })
+          : t("match.energyNotLabelled");
   const locationDetail =
     matchFactors.location === "match"
-      ? `Matchar din sparade preferens (${domain.locationLabels[locationPreference]}).`
+      ? t("match.locationMatch", { selected: selectedLocation })
       : matchFactors.location === "mismatch"
-        ? `Aktiviteten är ${domain.locationLabels[activity.location]}; din sparade preferens är ${domain.locationLabels[locationPreference]}.`
+        ? t("match.locationMismatch", { activity: activityLocation, selected: selectedLocation })
         : locationPreference === null
           ? activity.location === null
-            ? "Ingen miljöpreferens sparad och aktivitetens miljö är inte känd."
-            : `Ingen miljöpreferens sparad. Aktiviteten är ${domain.locationLabels[activity.location]}.`
-          : "Aktiviteten saknar miljömärkning.";
+            ? t("match.locationNeither")
+            : t("match.locationNotChosen", { activity: activityLocation })
+          : t("match.locationNotLabelled");
   const equipmentDetail =
     activity.requiredEquipment === null
-      ? "Ingen utrustning behövs."
+      ? t("equipment.notNeeded")
       : matchFactors.equipment === "match"
-        ? `Aktiviteten behöver ${equipmentLabel}, och tillgången är markerad.`
+        ? t("match.equipmentMatch", { equipment: equipmentLabel })
         : matchFactors.equipment === "mismatch"
           ? equipmentPreference.length === 0
-            ? `Aktiviteten behöver ${equipmentLabel}, men du har angett att du saknar utrustning.`
-            : `Aktiviteten behöver ${equipmentLabel}, men tillgången är inte markerad i dina preferenser.`
-          : `Aktiviteten behöver ${equipmentLabel}; din tillgång är inte angiven.`;
+            ? t("match.equipmentNone", { equipment: equipmentLabel })
+            : t("match.equipmentMissing", { equipment: equipmentLabel })
+          : t("match.equipmentUnknown", { equipment: equipmentLabel });
 
   return [
     {
-      label: "Tid",
+      label: t("match.time"),
       status: matchFactors.time,
-      detail: `Passar bäst i din lediga tid (${activity.durationMinutes} av ${selectedTime.durationMinutes} min).`,
+      detail: t("match.timeDetail", {
+        minutes: activity.durationMinutes,
+        available: selectedTime.durationMinutes,
+      }),
     },
     {
-      label: "Energi",
+      label: t("match.energy"),
       status: matchFactors.energy,
       detail: energyDetail,
     },
     {
-      label: "Plats",
+      label: t("match.location"),
       status: matchFactors.location,
       detail: locationDetail,
     },
     {
-      label: "Utrustning",
+      label: t("match.equipment"),
       status: matchFactors.equipment,
       detail: equipmentDetail,
     },
-  ].map((factor) => ({
-    ...factor,
-    statusLabel: matchStatusLabels[factor.status] ?? matchStatusLabels.unknown,
-  }));
+  ].map((factor) => {
+    const status = ["match", "mismatch", "unknown"].includes(factor.status)
+      ? factor.status
+      : "unknown";
+    return { ...factor, statusLabel: t(`match.${status}`) };
+  });
 }
 
 function renderActivityCard(activity, recommendation, selectedTime) {
@@ -808,13 +870,17 @@ function renderActivityCard(activity, recommendation, selectedTime) {
     ? getMatchExplanations(recommendation, selectedTime)
     : [];
   const ariaLabel = [
-    activity.name,
-    `${activity.durationMinutes} minuter`,
-    activity.environment,
-    activity.description,
+    t(activity.name),
+    t("activity.minutes", { minutes: activity.durationMinutes }),
+    t(activity.environment),
+    t(activity.description),
     recommended
-      ? `Förslag. Varför det här förslaget? ${matchExplanations.map(({ label, statusLabel, detail }) => `${label}: ${statusLabel}. ${detail}`).join(" ")}`
-      : activity.equipmentReason,
+      ? t("activity.suggestedLabel", {
+          details: matchExplanations
+            .map(({ label, statusLabel, detail }) => `${label}: ${statusLabel}. ${detail}`)
+            .join(" "),
+        })
+      : activity.equipmentReason ? t(activity.equipmentReason) : "",
   ].filter(Boolean).join(", ");
 
   return `
@@ -825,7 +891,7 @@ function renderActivityCard(activity, recommendation, selectedTime) {
         data-action="select-activity"
         data-activity-id="${activity.id}"
         aria-pressed="${selected}"
-        aria-label="${ariaLabel}"
+        aria-label="${escapeHtml(ariaLabel)}"
       >
         <img
           class="activity-option-card__icon${recommended ? " activity-option-card__icon--recommended" : ""}"
@@ -833,15 +899,15 @@ function renderActivityCard(activity, recommendation, selectedTime) {
           alt=""
         >
         <span class="activity-option-card__content">
-          <span class="activity-option-card__title">${activity.name}</span>
-          <span class="activity-option-card__description">${activity.durationMinutes} min · ${activity.environment}</span>
-          <span class="activity-option-card__personality">${activity.description}</span>
+          <span class="activity-option-card__title">${t(activity.name)}</span>
+          <span class="activity-option-card__description">${t("activity.shortDetails", { minutes: activity.durationMinutes, environment: t(activity.environment) })}</span>
+          <span class="activity-option-card__personality">${t(activity.description)}</span>
           ${
             recommended
               ? `
-                <span class="activity-option-card__recommendation">Förslag</span>
+                <span class="activity-option-card__recommendation">${t("activity.suggested")}</span>
                 <span class="activity-option-card__why">
-                  <span class="activity-option-card__why-title">Varför det här förslaget?</span>
+                  <span class="activity-option-card__why-title">${t("activity.why")}</span>
                   <span class="activity-match-factors">
                     ${matchExplanations
                       .map(
@@ -890,8 +956,8 @@ function renderActivityScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="activity-screen" aria-labelledby="activity-heading" data-node-id="139:156">
-      <h2 class="screen-title-pill" id="activity-heading" tabindex="-1">Välj aktivitet</h2>
-      <p class="activity-screen__hint">Pass som ryms på ${selectedTime.durationMinutes} minuter. Välj det som känns lagom.</p>
+      <h2 class="screen-title-pill" id="activity-heading" tabindex="-1">${t("activity.title")}</h2>
+      <p class="activity-screen__hint">${t("activity.hint", { minutes: selectedTime.durationMinutes })}</p>
       ${renderStorageWarning()}
       ${renderContextCapture()}
       <div class="activity-groups">
@@ -899,7 +965,7 @@ function renderActivityScreen() {
           .map(
             (group) => `
               <section class="activity-group" aria-labelledby="group-${group.activities[0].id}">
-                <h3 id="group-${group.activities[0].id}">${group.name}</h3>
+                <h3 id="group-${group.activities[0].id}">${t(group.name)}</h3>
                 <ul class="activity-option-list">
                   ${group.activities
                     .map((activity, originalIndex) => ({
@@ -929,7 +995,7 @@ function renderActivityScreen() {
           .join("")}
       </div>
       <button class="primary-action" type="button" data-action="confirm-activity" ${hasSelection ? "" : "disabled"}>
-        Fortsätt
+        ${t("action.continue")}
       </button>
     </section>
   `;
@@ -948,24 +1014,27 @@ function renderConfirmationScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="confirmation-screen" aria-labelledby="confirmation-heading" data-node-id="164:165">
-      <h2 class="confirmation-screen__heading" id="confirmation-heading" tabindex="-1">Din plan</h2>
+      <h2 class="confirmation-screen__heading" id="confirmation-heading" tabindex="-1">${t("review.title")}</h2>
       ${renderStorageWarning()}
       <article class="confirmed-activity">
         <img class="confirmed-activity__icon" src="../assets/activity-confirmed.svg" alt="">
         <div class="confirmed-activity__content">
-          <p class="confirmed-activity__title">${activity.name}</p>
-          <p class="confirmed-activity__time">${formatWeekday(timeSlot.date, { weekday: "long", day: "numeric", month: "short" })} ${timeSlot.time}</p>
+          <p class="confirmed-activity__title">${t(activity.name)}</p>
+          <p class="confirmed-activity__time">${formatWeekday(timeSlot.date, { weekday: "long", day: "numeric", month: "short" })} ${formatTime(timeSlot.time)}</p>
           <p class="confirmed-activity__details">${formatActivityDetails(activity)}</p>
         </div>
       </article>
-      <p class="confirmation-screen__note">Ta en titt – bekräfta när du är redo.</p>
-      <button class="primary-action" type="button" data-action="confirm-booking">Spara planen</button>
+      <p class="confirmation-screen__note">${t("review.note")}</p>
+      <button class="primary-action" type="button" data-action="confirm-booking">${t("review.save")}</button>
     </section>
   `;
   appRoot.dataset.screen = "confirmation";
 }
 
 function render() {
+  document.documentElement.lang = state.locale;
+  document.title = t("app.title");
+  document.querySelector('meta[name="description"]').setAttribute("content", t("app.description"));
   if (state.selectedTimeId && (!getTimeSlot(state.selectedTimeId) || state.scheduledActivities.some((item) => item.slotId === state.selectedTimeId))) {
     invalidateSelectedTime();
   }
@@ -1003,6 +1072,11 @@ function render() {
 
 appRoot.addEventListener("change", (event) => {
   const control = event.target;
+  if (state.saving) return;
+  if (control instanceof HTMLSelectElement && control.id === "interface-language") {
+    changeLocale(control.value);
+    return;
+  }
   if (
     state.screen !== "activities" ||
     (!(control instanceof HTMLInputElement) &&
@@ -1027,7 +1101,7 @@ appRoot.addEventListener("change", (event) => {
     }
 
     state.energyLevel = energy;
-    statusRegion.textContent = `${domain.energyLabels[energy]} energinivå vald för den här bokningen. Matchningar kan påverka vilket pass som föreslås.`;
+    statusRegion.textContent = t("notice.energy", { energy: t(domain.energyLabels[energy]) });
     renderActivityScreen();
     focusTarget(`#${control.id}`);
     return;
@@ -1081,9 +1155,9 @@ appRoot.addEventListener("change", (event) => {
   state.userPreferences = updatedPreferences;
   if (!saveUserPreferences(updatedPreferences)) {
     state.userPreferences = previousPreferences;
-    statusRegion.textContent = "Det gick inte att spara preferenserna. Ändringen återställdes.";
+    statusRegion.textContent = t("notice.preferencesFailed");
   } else {
-    statusRegion.textContent = "Preferenserna sparades på den här enheten. Matchningar kan påverka vilket pass som föreslås.";
+    statusRegion.textContent = t("notice.preferencesSaved");
   }
 
   renderActivityScreen();
@@ -1112,7 +1186,7 @@ appRoot.addEventListener("click", async (event) => {
     case "next-landing":
       state.landingIndex = (state.landingIndex + 1) % landings.length;
       render();
-      statusRegion.textContent = `En annan sten ur det lokala urvalet: ${landings[state.landingIndex].title}.`;
+      statusRegion.textContent = t("notice.another", { title: landings[state.landingIndex].title });
       focusTarget('[data-action="next-landing"]');
       break;
     case "keep-landing": {
@@ -1122,7 +1196,7 @@ appRoot.addEventListener("click", async (event) => {
         text: landing.text, createdAt: new Date().toISOString(),
       }, ...items]);
       render();
-      statusRegion.textContent = kept ? "Stenen ligger nu privat i din hög." : state.stonesWarning;
+      statusRegion.textContent = t(kept ? "notice.kept" : state.stonesWarning);
       focusTarget(kept ? '[data-action="next-landing"]' : '[data-action="keep-landing"]');
       break;
     }
@@ -1143,7 +1217,7 @@ appRoot.addEventListener("click", async (event) => {
       if (!stone) break;
       if (await saveStones((items) => items.filter((item) => item.id !== stone.id))) {
         state.removingStoneId = null;
-        statusRegion.textContent = "Stenen har tagits bort från din hög.";
+        statusRegion.textContent = t("notice.removed");
       }
       render();
       focusTarget("#pile-heading");
@@ -1152,24 +1226,22 @@ appRoot.addEventListener("click", async (event) => {
     case "export-stones": {
       const contents = state.stones.map((stone) => {
         const source = landings.find((landing) => landing.id === stone.sourceId);
-        return `${stone.text}\n\n${source ? `${source.author} — ${source.title} (utdrag)\n${source.url}` : "Mina egna ord"}\nSparad: ${stone.createdAt}`;
+        return `${stone.text}\n\n${source ? `${source.author} — ${source.title} (${t("home.excerpt")})\n${source.url}` : t("export.ownWords")}\n${t("export.saved")}: ${stone.createdAt}`;
       }).join("\n\n---\n\n");
-      const url = URL.createObjectURL(new Blob([`Min hög — Acta Diurna\n\n${contents}\n`], { type: "text/plain;charset=utf-8" }));
+      const url = URL.createObjectURL(new Blob([`${t("export.title")}\n\n${contents}\n`], { type: "text/plain;charset=utf-8" }));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `acta-diurna-min-hog-${domain.localDateKey(new Date())}.txt`;
+      link.download = `acta-diurna-${state.locale}-${domain.localDateKey(new Date())}.txt`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      statusRegion.textContent = "En textkopia har skickats till webbläsarens nedladdning. Ingen sten har publicerats.";
+      statusRegion.textContent = t("notice.exported");
       break;
     }
     case "show-times":
       resetBookingContext();
       state.selectedTimeId = null;
       state.selectedActivityId = null;
-      statusRegion.textContent = getAvailableTimeSlots().length > 0
-        ? "Välj en tid som passar dig."
-        : "Alla exempeltider är bokade. Dina planer finns kvar.";
+      statusRegion.textContent = t(getAvailableTimeSlots().length > 0 ? "times.hint" : "times.full");
       navigate("times");
       break;
     case "select-time": {
@@ -1182,7 +1254,7 @@ appRoot.addEventListener("click", async (event) => {
         resetBookingContext();
       }
       state.selectedTimeId = slot.id;
-      statusRegion.textContent = `Tid vald: ${formatWeekday(slot.date)} ${slot.time}. Välj ett pass som känns lagom.`;
+      statusRegion.textContent = t("notice.timeSelected", { date: formatWeekday(slot.date, { weekday: "long", day: "numeric", month: "short" }), time: formatTime(slot.time) });
       render();
       focusTarget('.time-slot-card[aria-pressed="true"]');
       break;
@@ -1194,7 +1266,7 @@ appRoot.addEventListener("click", async (event) => {
         navigate("times");
         return;
       }
-      statusRegion.textContent = "Du kan välja förslaget eller ett annat pass som passar dig.";
+      statusRegion.textContent = t("notice.chooseActivity");
       navigate("activities");
       break;
     case "select-activity": {
@@ -1203,7 +1275,7 @@ appRoot.addEventListener("click", async (event) => {
         return;
       }
       state.selectedActivityId = activity.id;
-      statusRegion.textContent = `Du valde ${activity.name}.`;
+      statusRegion.textContent = t("notice.activitySelected", { activity: t(activity.name) });
       render();
       focusTarget('.activity-option-card[aria-pressed="true"]');
       break;
@@ -1212,7 +1284,7 @@ appRoot.addEventListener("click", async (event) => {
       if (!getActivity(state.selectedActivityId)) {
         return;
       }
-      statusRegion.textContent = "Ta en titt på planen. Bekräfta när du är redo.";
+      statusRegion.textContent = t("notice.review");
       navigate("confirmation");
       break;
     case "confirm-booking": {
@@ -1247,13 +1319,13 @@ appRoot.addEventListener("click", async (event) => {
       state.selectedTimeId = null;
       state.selectedActivityId = null;
       resetBookingContext();
-      statusRegion.textContent = `${activity.name} planerad ${formatWeekday(slot.date)} ${slot.time}.`;
+      statusRegion.textContent = t("notice.booked", { activity: t(activity.name), date: formatWeekday(slot.date, { weekday: "long", day: "numeric", month: "short" }), time: formatTime(slot.time) });
       navigate("planner");
       break;
     }
     case "reset-plan": {
       const confirmedPlan = JSON.stringify(state.scheduledActivities);
-      if (!window.confirm("Återställa exempelplanen? Alla sparade aktiviteter i den här webbläsaren tas bort.")) {
+      if (!window.confirm(t("times.resetPrompt"))) {
         break;
       }
       if (!await saveScheduledActivities((items) => {
@@ -1271,7 +1343,7 @@ appRoot.addEventListener("click", async (event) => {
       state.selectedActivityId = null;
       resetBookingContext();
       state.screen = "times";
-      statusRegion.textContent = "Exempelplanen återställd. Välj en tid som passar dig.";
+      statusRegion.textContent = t("notice.reset");
       render();
       focusTarget("#time-heading");
       break;
@@ -1300,7 +1372,7 @@ appRoot.addEventListener("submit", async (event) => {
   }, ...items])) {
     state.draft = "";
     navigate("pile");
-    statusRegion.textContent = "Din sten ligger nu privat i din hög. Inget har skickats vidare.";
+    statusRegion.textContent = t("notice.written");
   } else {
     render();
     focusTarget("#stone-text");

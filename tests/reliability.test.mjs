@@ -7,10 +7,11 @@ const BOOKING_KEY = "training-planner.scheduled-activities.v1";
 const STONES_KEY = "acta-diurna.stones.v1";
 const source = (file) => readFileSync(new URL(`../src/scripts/${file}`, import.meta.url), "utf8");
 const appSource = [
+  source("locale.js").replace("export { locales, messages, translate };", ""),
   `const domain = (() => { ${source("domain.js").replace("export const", "const")} return trainingPlannerDomain; })();`,
   source("weekly-summary.js").replace("export { renderWeeklySummary };", ""),
   source("app.js").replace(/^import .*;\r?$/gm, ""),
-  "({ state, domain, getAvailableTimeSlots, getTimeSlot, render, readRoute })",
+  "({ state, domain, locales, messages, t, changeLocale, landings, formatTime, getAvailableTimeSlots, getTimeSlot, render, readRoute })",
 ].join("\n");
 
 function createBrowser() {
@@ -48,7 +49,7 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
     focus() { document.activeElement = this; }
     setAttribute(name, value) { this[name] = value; }
     removeAttribute(name) { delete this[name]; }
-    querySelector() { return new Element(); }
+    querySelector(selector) { return selector === ".activity-context__preferences" ? null : new Element(); }
     querySelectorAll() { return []; }
   }
   class Form extends Element {}
@@ -56,10 +57,12 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
   const root = new Element();
   root.addEventListener = (name, listener) => appEvents.set(name, listener);
   const status = new Element();
+  const metadata = new Element();
   const document = {
+    documentElement: new Element(),
     activeElement: null,
     visibilityState: "visible",
-    querySelector: (selector) => selector === "#app" ? root : status,
+    querySelector: (selector) => selector === "#app" ? root : selector === 'meta[name="description"]' ? metadata : status,
     getElementById: () => null,
     addEventListener: (name, listener) => documentEvents.set(name, listener),
   };
@@ -181,7 +184,8 @@ test("competing bookings for the same slot produce one booking and a visible con
   await Promise.all([first.click("confirm-booking"), second.click("confirm-booking")]);
   assert.equal(saved(browser, BOOKING_KEY).length, 1);
   assert.equal(second.state.screen, "times");
-  assert.match(second.state.storageWarning, /inte längre ledig/);
+  assert.equal(second.state.storageWarning, "warning.slotUnavailable");
+  assert.match(second.root.innerHTML, /no longer available/);
 });
 
 test("a selected slot cannot be saved after its start time", async () => {
@@ -384,6 +388,176 @@ test("a reset of an unchanged plan succeeds and restores available slots", async
   await tab.click("reset-plan");
   assert.equal(saved(browser, BOOKING_KEY).length, 0);
   assert.equal(tab.getAvailableTimeSlots()[0].id, slot.id);
+});
+
+test("both locales have matching message keys and interpolation fields", () => {
+  const { messages } = openTab(createBrowser());
+  assert.deepEqual(Object.keys(messages.en).sort(), Object.keys(messages.sv).sort());
+  const fields = (message) => [...message.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  for (const key of Object.keys(messages.en)) {
+    assert.deepEqual(fields(messages.en[key]), fields(messages.sv[key]), key);
+  }
+});
+
+test("English is the default and unsupported saved locales are not trusted", () => {
+  for (const locale of [null, "zh-CN", "toString", "__proto__", "not-a-locale"]) {
+    const browser = createBrowser();
+    if (locale !== null) browser.values.set("acta-diurna.locale.v1", locale);
+    const tab = openTab(browser);
+    assert.equal(tab.state.locale, "en");
+    assert.equal(tab.globals.document.documentElement.lang, "en");
+    assert.equal(tab.globals.document.title, "Acta Diurna — A place to land");
+    assert.match(tab.root.innerHTML, /A little room/);
+    assert.doesNotMatch(tab.root.innerHTML, /[ÅÄÖåäö]/);
+  }
+});
+
+test("a saved Swedish locale restores the interface and weekly summary", () => {
+  const browser = createBrowser();
+  browser.values.set("acta-diurna.locale.v1", "sv");
+  const tab = openTab(browser);
+  assert.equal(tab.globals.document.documentElement.lang, "sv");
+  assert.match(tab.root.innerHTML, /Lite plats/);
+  assert.match(tab.root.innerHTML, /Small is not a lesser size/);
+  tab.show("planner");
+  assert.match(tab.root.innerHTML, /0 aktiviteter är planerade den här veckan/);
+  assert.doesNotMatch(tab.root.innerHTML, /This week|planned this week/);
+});
+
+test("changing language preserves drafts, original stones and existing storage", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  await tab.click("keep-landing");
+  await tab.submit("Mina egna ord 中文 <img src=x>");
+  const original = browser.values.get(STONES_KEY);
+  const sources = JSON.stringify(tab.landings);
+  tab.state.draft = "  Still writing 中文\n<keep this>  ";
+  tab.show("write");
+  tab.changeLocale("sv");
+  assert.equal(tab.state.draft, "  Still writing 中文\n<keep this>  ");
+  assert.equal(tab.state.screen, "write");
+  assert.match(tab.root.innerHTML, /&lt;keep this&gt;/);
+  assert.equal(browser.values.get(STONES_KEY), original);
+  assert.equal(JSON.stringify(tab.landings), sources);
+  assert.equal(browser.values.get("acta-diurna.locale.v1"), "sv");
+  assert.equal(openTab(browser).state.locale, "sv");
+});
+
+test("changing language during review keeps selections and does not save a booking", () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const selected = chooseBooking(tab);
+  tab.state.energyLevel = "low";
+  tab.state.userPreferences = { location: "outdoors", equipment: ["bike"] };
+  tab.render();
+  tab.changeLocale("sv");
+  assert.equal(tab.state.screen, "confirmation");
+  assert.equal(tab.state.selectedTimeId, selected.id);
+  assert.equal(tab.state.selectedActivityId, "walk");
+  assert.equal(tab.state.energyLevel, "low");
+  assert.equal(tab.state.userPreferences.location, "outdoors");
+  assert.equal(saved(browser, BOOKING_KEY).length, 0);
+  assert.match(tab.root.innerHTML, /Promenad/);
+  tab.changeLocale("en");
+  assert.match(tab.root.innerHTML, /Walk/);
+  assert.equal(tab.state.selectedTimeId, selected.id);
+});
+
+test("language storage failures are visible without preventing the rest of the app", () => {
+  const browser = createBrowser();
+  const read = browser.localStorage.getItem;
+  browser.localStorage.getItem = (key) => {
+    if (key === "acta-diurna.locale.v1") throw new Error("Storage blocked");
+    return read(key);
+  };
+  const tab = openTab(browser);
+  assert.equal(tab.state.locale, "en");
+  assert.equal(tab.state.localeWarning, "locale.readWarning");
+  assert.match(tab.root.innerHTML, /language preference could not be read/);
+  browser.failWrites = true;
+  tab.changeLocale("sv");
+  assert.equal(tab.state.locale, "sv");
+  assert.equal(tab.state.localeWarning, "locale.saveWarning");
+  assert.match(tab.root.innerHTML, /språkvalet kunde inte sparas/);
+  assert.equal(saved(browser, STONES_KEY).length, 0);
+});
+
+test("active warnings are translated when the interface language changes", () => {
+  const tab = openTab(createBrowser());
+  tab.state.storageWarning = "warning.slotUnavailable";
+  tab.show("planner");
+  assert.match(tab.root.innerHTML, /no longer available/);
+  tab.changeLocale("sv");
+  assert.match(tab.root.innerHTML, /inte längre ledig/);
+  assert.equal(tab.state.storageWarning, "warning.slotUnavailable");
+});
+
+test("every screen renders in both locales without missing messages", () => {
+  const tab = openTab(createBrowser());
+  for (const locale of ["en", "sv"]) {
+    tab.changeLocale(locale);
+    for (const screen of ["home", "pile", "write", "paths", "planner", "times", "activities", "confirmation"]) {
+      chooseBooking(tab);
+      tab.show(screen);
+      assert.doesNotMatch(tab.root.innerHTML, /undefined|\{minutes\}|\{count\}|>activity\.|>context\./, `${locale}:${screen}`);
+      if (locale === "en") assert.doesNotMatch(tab.root.innerHTML, /[ÅÄÖåäö]/, screen);
+    }
+  }
+});
+
+test("all recommendation contexts keep their original tie order in both locales", () => {
+  const tab = openTab(createBrowser());
+  const originalNames = { cycle: "Cykelrunda", walk: "Promenad", "cross-trainer": "Crosstrainer", bodyweight: "Kroppsviktsträning" };
+  const slot = chooseBooking(tab);
+  for (const locale of ["en", "sv"]) {
+    tab.changeLocale(locale);
+    for (const energy of [null, "low", "normal", "high"]) {
+      for (const location of [null, "indoors", "outdoors"]) {
+        for (const equipment of [null, [], ["bike"], ["cross-trainer"], ["bike", "cross-trainer"]]) {
+          const context = { energy, location, equipment };
+          const recommendations = tab.domain.getRecommendations(slot, context);
+          const expected = [...recommendations].sort((left, right) => right.score - left.score || originalNames[left.activity.id].localeCompare(originalNames[right.activity.id]));
+          assert.equal(recommendations.map(({ activity }) => activity.id).join(","), expected.map(({ activity }) => activity.id).join(","));
+          tab.state.energyLevel = energy;
+          tab.state.userPreferences = { location, equipment };
+          tab.show("activities");
+          assert.doesNotMatch(tab.root.innerHTML, /undefined|\{activity\}|\{equipment\}/);
+          if (locale === "en") assert.doesNotMatch(tab.root.innerHTML, /[ÅÄÖåäö]/);
+        }
+      }
+    }
+  }
+});
+
+test("tabs using different languages can save original stones concurrently", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const second = openTab(browser);
+  second.changeLocale("sv");
+  second.state.landingIndex = 1;
+  await Promise.all([first.click("keep-landing"), second.click("keep-landing")]);
+  assert.equal(first.state.locale, "en");
+  assert.equal(second.state.locale, "sv");
+  const stones = saved(browser, STONES_KEY);
+  assert.equal(stones.length, 2);
+  for (const stone of stones) assert.equal(stone.text, first.landings.find((landing) => landing.id === stone.sourceId).text);
+});
+
+test("localised times retain 24-hour values and weekly copy uses singular and plural", () => {
+  const tab = openTab(createBrowser());
+  for (const locale of ["en", "sv"]) {
+    tab.changeLocale(locale);
+    assert.equal(tab.formatTime("00:00"), "00:00");
+    assert.equal(tab.formatTime("16:30"), "16:30");
+    for (const count of [0, 1, 2, 8]) {
+      tab.state.scheduledActivities = Array.from({ length: count }, (_, index) => ({ date: "2026-12-07", time: "10:30", slotId: `test-${index}`, activityId: "walk" }));
+      tab.show("planner");
+      const message = locale === "en"
+        ? `${count} ${count === 1 ? "activity is" : "activities are"} planned this week.`
+        : `${count} ${count === 1 ? "aktivitet är planerad" : "aktiviteter är planerade"} den här veckan.`;
+      assert.ok(tab.root.innerHTML.includes(message));
+    }
+  }
 });
 
 test("weekly awareness counts only the current local week, including counts above seven", () => {

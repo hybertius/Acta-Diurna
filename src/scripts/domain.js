@@ -1,64 +1,62 @@
 const activityGroups = [
   {
-    name: "Korta utepass",
+    name: "group.outdoors",
     activities: [
       {
         id: "cycle",
-        name: "Cykelrunda",
+        name: "activity.cycle.name",
         durationMinutes: 20,
-        environment: "Utomhus",
-        equipment: "Cykel",
+        environment: "location.outdoors",
+        equipment: "equipment.bike",
         requiredEquipment: "bike",
         location: "outdoors",
         energyLevel: null,
-        description: "En kort cykeltur utomhus.",
-        equipmentReason: "Du behöver en cykel.",
+        description: "activity.cycle.description",
+        equipmentReason: "activity.cycle.equipmentReason",
         icon: "../assets/activity-option.svg",
       },
       {
         id: "walk",
-        name: "Promenad",
+        name: "activity.walk.name",
         durationMinutes: 20,
-        environment: "Utomhus",
-        equipment: "Ingen utrustning",
+        environment: "location.outdoors",
+        equipment: "equipment.none",
         requiredEquipment: null,
         location: "outdoors",
         energyLevel: null,
-        description: "En promenad i din egen takt.",
-        equipmentReason: "Ingen utrustning behövs.",
+        description: "activity.walk.description",
+        equipmentReason: "equipment.notNeeded",
         icon: "../assets/activity-option.svg",
       },
     ],
   },
   {
-    name: "Låg intensitet",
+    name: "group.low",
     activities: [
       {
         id: "cross-trainer",
-        name: "Crosstrainer",
+        name: "activity.cross-trainer.name",
         durationMinutes: 25,
-        environment: "Inomhus",
-        equipment: "Maskin",
+        environment: "location.indoors",
+        equipment: "equipment.machine",
         requiredEquipment: "cross-trainer",
         location: "indoors",
         energyLevel: "low",
-        description: "Jämn rörelse i ett tempo du väljer.",
-        equipmentReason: "Du behöver tillgång till en crosstrainer.",
-        effortReason: "Låg intensitet.",
+        description: "activity.cross-trainer.description",
+        equipmentReason: "activity.cross-trainer.equipmentReason",
         icon: "../assets/activity-option.svg",
       },
       {
         id: "bodyweight",
-        name: "Kroppsviktsträning",
+        name: "activity.bodyweight.name",
         durationMinutes: 20,
-        environment: "Inomhus",
-        equipment: "Ingen utrustning",
+        environment: "location.indoors",
+        equipment: "equipment.none",
         requiredEquipment: null,
         location: "indoors",
         energyLevel: "low",
-        description: "Bra när du vill röra på dig utan utrustning.",
-        equipmentReason: "Ingen utrustning behövs.",
-        effortReason: "Låg intensitet.",
+        description: "activity.bodyweight.description",
+        equipmentReason: "equipment.notNeeded",
         icon: "../assets/activity-option.svg",
       },
     ],
@@ -66,18 +64,20 @@ const activityGroups = [
 ];
 const activities = activityGroups.flatMap((group) => group.activities);
 const activityById = new Map(activities.map((activity) => [activity.id, activity]));
+// Keep recommendation ties independent of the display language.
+const recommendationTieOrder = ["cross-trainer", "cycle", "bodyweight", "walk"];
 const energyLabels = {
-  low: "Låg",
-  normal: "Normal",
-  high: "Hög",
+  low: "energy.low",
+  normal: "energy.normal",
+  high: "energy.high",
 };
 const locationLabels = {
-  indoors: "Inomhus",
-  outdoors: "Utomhus",
+  indoors: "location.indoors",
+  outdoors: "location.outdoors",
 };
 const equipmentLabels = {
-  bike: "Cykel",
-  "cross-trainer": "Crosstrainer",
+  bike: "equipment.bike",
+  "cross-trainer": "equipment.cross-trainer",
 };
 const energyLevels = new Set(Object.keys(energyLabels));
 const locations = new Set(Object.keys(locationLabels));
@@ -264,11 +264,6 @@ function getRecommendations(timeSlot, userState = {}) {
           (timeSlot.durationMinutes - activity.durationMinutes) * 2 +
           getContextMatchBonus(matchFactors),
         matchFactors,
-        reasons: [
-          `Passar bäst i din lediga tid (${activity.durationMinutes} av ${timeSlot.durationMinutes} min).`,
-          activity.equipmentReason,
-          ...(activity.effortReason ? [activity.effortReason] : []),
-        ],
       };
     })
     .filter(
@@ -277,7 +272,9 @@ function getRecommendations(timeSlot, userState = {}) {
     )
     .sort(
       (left, right) =>
-        right.score - left.score || left.activity.name.localeCompare(right.activity.name),
+        right.score - left.score ||
+        recommendationTieOrder.indexOf(left.activity.id) -
+          recommendationTieOrder.indexOf(right.activity.id),
     );
 }
 
