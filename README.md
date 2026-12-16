@@ -121,9 +121,12 @@ the draft. These protections are not a backup; keep a text export when useful.
 
 Start with [Acta Diurna — a front for the Cairns](<docs/Acta Diurna - Cairns front.md>)
 for this iteration's intent, implemented behaviour, preview images, verification
-and localisation direction. The earlier concept and navigation notes remain
-beside it; assignment criteria, screen contracts and Figma decisions also retain
-the history of the training-planner scaffold.
+and localisation direction. For a dated snapshot of the app as it stands after
+the 2026-12-16 checkpoint and backup work, see
+[Acta Diurna — state of the app, 2026-12-16](docs/state-2026-12-16.md). The
+earlier concept and navigation notes remain beside it; assignment criteria,
+screen contracts and Figma decisions also retain the history of the
+training-planner scaffold.
 
 Milestone 1 intentionally excludes reminders, real calendar integration,
 accounts, analytics, and machine-learning recommendations.
