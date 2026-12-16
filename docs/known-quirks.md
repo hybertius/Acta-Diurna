@@ -136,3 +136,25 @@ an earlier plan did not offer expired times. The Cairns home had no list or
 removal controls. Lists and confirmations passed 12 layout checks across both
 locales at 320, 375 and 1280 pixels, and the rendered design was inspected.
 The full automated suite now has 58 passing cases.
+
+## Follow-up — 2026-12-16
+
+This tracker stops at the 2026-12-08 reliability and localisation passes. Since
+then:
+
+- **Explicit draft checkpoints** (commit `6eb21eb`) keep unfinished writing across
+  visits only when deliberately saved; they live in `acta-diurna.draft.v1`,
+  separate from the pile, and later edits are not kept automatically.
+- **Recoverable writing backups** (commit `9793413`) add a versioned JSON
+  download of the pile and kept checkpoint, and a previewed, per-part,
+  additive restore that never replaces existing records.
+- The automated suite has grown from the 58 cases named above to 96
+  (`node --test tests/reliability.test.mjs`), now also covering language
+  switching, single-booking removal, draft checkpoints and writing backups.
+- Boundary facts seen in the 2026-12-16 walk: `localStorage` is per origin
+  (`localhost:8000` and `127.0.0.1:8000` are separate), only same-origin tabs
+  share storage and receive `storage` events, and the language control never
+  translates excerpts or personal words.
+
+The numbered entries above are left as written. A current snapshot is in
+[state-2026-12-16.md](./state-2026-12-16.md).

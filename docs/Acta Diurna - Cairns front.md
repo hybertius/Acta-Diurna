@@ -76,6 +76,8 @@ Visitors can keep an offered excerpt or write an original note without first res
 
 Notes persist in browser storage. An unsaved draft remains available when moving between screens in the open app; leaving or reloading with a draft invokes the browser's unsaved-work warning. The draft is not automatically archived.
 
+*Follow-up, 2026-12-16.* A later addition (commit `6eb21eb`) lets a draft be kept explicitly with **Keep draft for later**, as a checkpoint in `acta-diurna.draft.v1` that returns after a reload or closing the tab. Later edits are still not kept automatically, and the unclosed-draft warning now applies only while saving or when the words differ from the kept checkpoint.
+
 Removal has an in-page confirmation, with keeping the stone as an available choice. A text export includes the saved words, dates and source attribution. No private stone is uploaded by these actions.
 
 ### Planera — one practical path
@@ -85,6 +87,8 @@ The existing sample booking flow and stored bookings/preferences remain intact. 
 Back routes connect time selection, activity selection and review. Valid selections survive returning to an earlier step; choosing a different time clears the downstream selection. Time choices and the booking review show dates as well as weekdays.
 
 The weekly summary remains in this planning area, not on the Cairns-facing home. Its existing English labels have not been reworked into a complete localisation system.
+
+*Follow-up, 2026-12-16.* The localisation pass of 2026-12-08 (commit `9dc143a`) brought the weekly summary's heading, labels and guidance into the message catalogue; they now follow the chosen interface language.
 
 ### Stigarna — distinguish the neighbouring places
 
@@ -116,6 +120,8 @@ For a future localisation pass, I would separate interface messages from source 
 The app still uses plain HTML, CSS and JavaScript with no build dependency. Most interaction changes are in [app.js](../src/scripts/app.js); the reading layout is in [screens.css](../src/styles/screens.css), using the existing tokens and components.
 
 Private stones use `acta-diurna.stones.v1`. The original planner storage keys are unchanged. Browser storage can be cleared and is not an encrypted vault or a backup. The text export offers a readable copy; there is no import flow yet. Local persistence also does not mean the application can be reloaded offline.
+
+*Follow-up, 2026-12-16.* Two more storage keys now sit beside those: `acta-diurna.draft.v1` for an explicitly kept draft checkpoint (commit `6eb21eb`) and `acta-diurna.locale.v1` for the chosen interface language. Recoverable writing backups (commit `9793413`) add a versioned JSON download of the pile and kept checkpoint, and a writing-only restore that previews the file and restores stones and checkpoint separately without replacing existing records. The text copy remains a readable export, not a backup; the JSON writing backup is the part with an import.
 
 Browser checks covered:
 

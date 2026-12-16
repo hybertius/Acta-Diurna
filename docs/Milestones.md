@@ -45,6 +45,22 @@ English and Swedish are available; Simplified Chinese remains a later locale.
 A shared mountain, accounts, reminders and real calendar integration remain
 separate decisions. None is required to make this a useful place to arrive.
 
+## Follow-up — 2026-12-16
+
+After the 2026-12-08 checkpoint, two additions were built together and pushed:
+
+- **Explicit local draft checkpoints** (commit `6eb21eb`) — keep unfinished
+  writing across visits only when deliberately saved, without adding it to the
+  private pile or overwriting another tab's checkpoint.
+- **Recoverable writing backups** (commit `9793413`) — a versioned JSON writing
+  backup with previewed, per-part, additive restore that preserves existing
+  records and reports conflicts.
+
+The automated suite is now 96 cases (the 2026-12-08 note above stopped at 58).
+Milestone 6B (reschedule one booking) is still the named next candidate and has
+not been started; the notes above stay as written. A current snapshot is in
+[state-2026-12-16.md](./state-2026-12-16.md).
+
 ## Milestone 4 - Weekly Guidance
 
 Milestone 4 separates weekly awareness into small, independently verifiable

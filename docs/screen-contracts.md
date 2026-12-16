@@ -128,3 +128,16 @@ entrance.
 - Going back does not save or modify scheduled activities.
 - Each button's accessible name identifies its destination. Focus returns to a
   preserved selection when possible, otherwise to the destination heading.
+
+## Follow-up — 2026-12-16
+
+The contracts above cover the screens this file was written for and were last
+touched for Milestone 6A. The **My pile**, **Write** and **Paths** screens, the
+header language choice, explicit draft checkpoints and writing backups came
+later and have no separate contracts here; their current behaviour is recorded
+in the README and in [state-2026-12-16.md](./state-2026-12-16.md).
+
+Two storage keys sit beside the Persistence section above:
+`acta-diurna.draft.v1` for an explicitly kept checkpoint (same locked
+read-modify-write pattern) and `acta-diurna.locale.v1` for the chosen
+interface language (last-write-wins).
