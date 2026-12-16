@@ -58,6 +58,26 @@ data removes them too.
 Available times and activities are sample data. Local storage is not a promise
 that the application itself can be reloaded offline.
 
+## Recoverable writing backups
+
+In **My pile**, use **Download writing backup** for a versioned UTF-8 JSON file
+containing the private stones, their original IDs and dates, source-reference
+metadata, and the explicitly kept draft checkpoint. Uncheckpointed edits, plans,
+preferences and interface language are not included. The existing text copy remains
+available for reading; it is not a recoverable JSON backup.
+
+Choose a writing backup to preview it, then restore stones and the checkpoint
+separately. Matching stone IDs are skipped when their contents match; differing
+contents stop that part without overwriting the pile. A different existing
+checkpoint is never replaced, and unfinished words in the current tab stay intact.
+Each part is saved under its own storage lock; restoring one does not promise that
+the other succeeded. Invalid files or unreadable storage are left untouched.
+
+The format is `acta-diurna-writing`, version 1. Source-reference snapshots remain
+readable in the file; restoration accepts the app's current known excerpt IDs.
+Files are unencrypted and should be kept private. Nothing is uploaded, and hashing
+is left to the user's own tools and choice.
+
 ## Interface language
 
 Choose **English** or **Svenska** in the shared header. English is the default;

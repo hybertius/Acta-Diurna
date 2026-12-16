@@ -160,6 +160,11 @@ h2 {
 .privacy-note { display: flex; align-items: center; gap: 24px; justify-content: space-between; margin-top: 32px; padding-top: 18px; }
 .privacy-note p { max-width: 58ch; margin: 0; font-size: 12px; color: var(--colour-text-muted); }
 .privacy-note button { flex-shrink: 0; }
+.writing-backup { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--colour-border-default); }
+.writing-backup h3 { margin: 0; }
+.backup-preview { margin-top: 20px; padding: 20px; border-radius: 8px; background: var(--colour-surface-muted); overflow-wrap: anywhere; }
+.backup-file-control { position: relative; cursor: pointer; }
+.backup-file-control:focus-within { outline: 3px solid var(--colour-selection); outline-offset: 4px; }
 .writing-screen { max-width: 700px; margin-inline: auto; }
 .writing-screen > .text-action { margin: -20px 0 24px; }
 .stone-form { margin-top: 32px; }

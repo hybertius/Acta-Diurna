@@ -12,7 +12,7 @@ const appSource = [
   `const domain = (() => { ${source("domain.js").replace("export const", "const")} return trainingPlannerDomain; })();`,
   source("weekly-summary.js").replace("export { renderWeeklySummary };", ""),
   source("app.js").replace(/^import .*;\r?$/gm, ""),
-  "({ state, domain, locales, messages, t, changeLocale, landings, formatTime, getAvailableTimeSlots, getTimeSlot, render, readRoute })",
+  "({ state, domain, locales, messages, t, changeLocale, landings, formatTime, getAvailableTimeSlots, getTimeSlot, render, readRoute, createWritingBackup, parseWritingBackup })",
 ].join("\n");
 
 function createBrowser() {
@@ -21,6 +21,7 @@ function createBrowser() {
   const browser = {
     values,
     writes: [],
+    downloads: [],
     failWrites: false,
     localStorage: {
       getItem(key) { return values.get(key) ?? null; },
@@ -57,6 +58,10 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
   }
   class Form extends Element {}
   class Textarea extends Element {}
+  class DownloadBlob {
+    constructor(parts, options) { this.parts = parts; this.type = options.type; }
+  }
+  const objectUrls = new Map();
   const root = new Element();
   root.addEventListener = (name, listener) => appEvents.set(name, listener);
   const status = new Element();
@@ -67,6 +72,14 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
     visibilityState: "visible",
     querySelector: (selector) => selector === "#app" ? root : selector === 'meta[name="description"]' ? metadata : status,
     getElementById: () => null,
+    createElement: () => {
+      const element = new Element();
+      element.click = () => {
+        const blob = objectUrls.get(element.href);
+        browser.downloads.push({ name: element.download, text: blob.parts.join(""), type: blob.type });
+      };
+      return element;
+    },
     addEventListener: (name, listener) => documentEvents.set(name, listener),
   };
   const window = {
@@ -87,6 +100,11 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
   const errors = [];
   const globals = {
     window, document,
+    Blob: DownloadBlob,
+    URL: {
+      createObjectURL(blob) { const url = `blob:test-${objectUrls.size}`; objectUrls.set(url, blob); return url; },
+      revokeObjectURL(url) { objectUrls.delete(url); },
+    },
     navigator: { locks: browser.locks },
     console: { error: (...args) => errors.push(args) },
     Date: class extends Date {
@@ -117,6 +135,15 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
       textarea.id = "stone-text";
       textarea.value = text;
       return appEvents.get("input")({ target: textarea });
+    },
+    chooseBackup(text, name = "writing.json") {
+      const control = new Element();
+      control.id = "writing-backup-file";
+      control.files = text === undefined ? [] : [{ name, text: async () => {
+        if (text instanceof Error) throw text;
+        return text;
+      } }];
+      return appEvents.get("change")({ target: control });
     },
     fire(name, event = {}) { return windowEvents.get(name)?.(event); },
     show(screen) { tab.state.screen = screen; tab.render(); },
@@ -1829,4 +1856,313 @@ test("both locales render checkpoint controls, success status and draft warnings
   assert.match(labels.en, /Keep draft for later/);
   assert.notEqual(labels.en, labels.sv);
   assert.notEqual(notices.en, notices.sv);
+});
+
+function writingStone(id, text = id) {
+  return { id, kind: "own", sourceId: null, text, createdAt: "2026-12-07T09:00:00.000Z" };
+}
+
+function writingBackup(stones = [], checkpoint = null) {
+  return JSON.stringify({ format: "acta-diurna-writing", version: 1,
+    exportedAt: "2026-12-07T09:00:00.000Z", stones, checkpoint, sources: [] });
+}
+
+function storeStones(browser, items) {
+  browser.values.set(STONES_KEY, JSON.stringify({ version: 1, items }));
+}
+
+test("writing backup downloads round-trip original words, identities, dates and the kept checkpoint only", async () => {
+  const browser = createBrowser();
+  const own = writingStone("own", " \tÅäö 中文 𝄞\n  keep these spaces. ");
+  const excerpt = { ...writingStone("excerpt", "Small is not a lesser size here. It is just a size."), kind: "saved", sourceId: "size" };
+  storeStones(browser, [own, excerpt]);
+  const checkpoint = storeCheckpoint(browser, "Checkpointed words 中文");
+  browser.values.set("training-planner.user-preferences.v1", JSON.stringify({ version: 1, location: "indoors", equipment: ["bike"] }));
+  browser.values.set(BOOKING_KEY, JSON.stringify({ version: 1, items: [{ slotId: "2026-12-07|10:30", date: "2026-12-07", time: "10:30", activityId: "walk" }] }));
+  browser.values.set("acta-diurna.locale.v1", "sv");
+  const before = [...browser.values];
+  const tab = openTab(browser);
+  tab.state.draft = "UNKEPT-WORDS-NOT-IN-BACKUP";
+  tab.show("pile");
+  await tab.click("export-writing");
+  assert.equal(browser.downloads.length, 1);
+  const download = browser.downloads[0];
+  const backup = JSON.parse(download.text);
+  assert.match(download.name, /^acta-diurna-writing-\d{4}-\d{2}-\d{2}\.json$/);
+  assert.match(download.type, /^application\/json/);
+  assert.equal(backup.format, "acta-diurna-writing");
+  assert.equal(backup.version, 1);
+  assert.deepEqual(backup.stones, [own, excerpt]);
+  assert.deepEqual(backup.checkpoint, checkpoint);
+  assert.equal(backup.sources.length, 1);
+  assert.equal(backup.sources[0].author, "New Traveler");
+  assert.equal(backup.sources[0].title, "A Note On Size");
+  assert.doesNotMatch(download.text, /UNKEPT-WORDS|user-preferences|scheduled-activities|"locale"/);
+  assert.deepEqual([...browser.values], before);
+  assert.equal(browser.writes.length, 0);
+  const restoredBrowser = createBrowser();
+  const restored = openTab(restoredBrowser);
+  restored.show("pile");
+  await restored.chooseBackup(download.text);
+  assert.equal(restoredBrowser.writes.length, 0);
+  await restored.click("restore-writing-stones");
+  await restored.click("restore-writing-draft");
+  assert.deepEqual(saved(restoredBrowser, STONES_KEY), [own, excerpt]);
+  assert.deepEqual(saved(restoredBrowser, DRAFT_KEY), [checkpoint]);
+  assert.equal(restored.state.draft, checkpoint.text);
+  assert.equal(openTab(restoredBrowser).state.draft, checkpoint.text);
+});
+
+test("backup export reads fresh stored writing rather than a stale tab or unkept draft", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  const stone = writingStone("newer", "Another tab's words");
+  storeStones(browser, [stone]);
+  const checkpoint = storeCheckpoint(browser, "Another tab's checkpoint");
+  tab.state.draft = "This tab's unkept words";
+  const backup = JSON.parse(JSON.stringify(tab.createWritingBackup()));
+  assert.deepEqual(backup.stones, [stone]);
+  assert.deepEqual(backup.checkpoint, checkpoint);
+  assert.equal(tab.state.draft, "This tab's unkept words");
+  assert.equal(browser.writes.length, 0);
+});
+
+test("unreadable writing prevents an incomplete backup without touching stored data", async () => {
+  for (const key of [STONES_KEY, DRAFT_KEY]) {
+    const browser = createBrowser();
+    const tab = openTab(browser);
+    tab.show("pile");
+    browser.values.set(key, "not-json");
+    const before = [...browser.values];
+    await tab.click("export-writing");
+    assert.equal(tab.state.writingBackupWarning, "backup.unreadable");
+    assert.equal(browser.downloads.length, 0);
+    assert.equal(browser.writes.length, 0);
+    assert.deepEqual([...browser.values], before);
+  }
+});
+
+test("selecting and cancelling a valid writing backup previews without restoring or changing unfinished words", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  tab.state.draft = "Keep my current unfinished words";
+  tab.show("pile");
+  const checkpoint = { id: "draft", text: "Incoming checkpoint", savedAt: "2026-12-07T09:00:00Z" };
+  await tab.chooseBackup(writingBackup([writingStone("incoming")], checkpoint));
+  assert.equal(tab.state.writingImport.backup.stones.length, 1);
+  assert.equal(tab.state.writingImport.backup.checkpoint.text, checkpoint.text);
+  assert.equal(tab.state.draft, "Keep my current unfinished words");
+  assert.equal(browser.writes.length, 0);
+  assert.match(tab.root.innerHTML, /restore-writing-stones/);
+  await tab.click("cancel-writing-import");
+  assert.equal(tab.state.writingImport, null);
+  assert.equal(browser.writes.length, 0);
+  assert.equal(tab.state.draft, "Keep my current unfinished words");
+});
+
+test("invalid writing files and file-read failures change no stored collection", async () => {
+  const valid = JSON.parse(writingBackup([writingStone("one")]));
+  const invalid = ["not-json", "null", "My pile — Acta Diurna",
+    ...[
+      { ...valid, version: 2 }, { ...valid, format: "other" },
+      { ...valid, exportedAt: "not-a-date" }, { ...valid, sources: null },
+      { ...valid, stones: [writingStone("same"), writingStone("same")] },
+      { ...valid, stones: [{ ...writingStone("bad"), sourceId: "unknown" }] },
+      { ...valid, stones: [{ ...writingStone("bad"), text: "界".repeat(4001) }] },
+      { ...valid, checkpoint: { id: "other", text: "words", savedAt: "2026-12-07" } },
+    ].map((backup) => JSON.stringify(backup)),
+  ];
+  for (const text of [...invalid, new Error("File read failed")]) {
+    const browser = createBrowser();
+    storeStones(browser, [writingStone("existing")]);
+    const before = [...browser.values];
+    const tab = openTab(browser);
+    tab.show("pile");
+    await tab.chooseBackup(text);
+    assert.equal(tab.state.writingImport, null);
+    assert.equal(tab.state.writingBackupWarning, text instanceof Error ? "backup.fileReadFailed" : "backup.invalid");
+    assert.equal(browser.writes.length, 0);
+    assert.deepEqual([...browser.values], before);
+  }
+});
+
+test("stone restoration is additive, preserves matching IDs and dates, and does not restore the checkpoint implicitly", async () => {
+  const browser = createBrowser();
+  const existing = writingStone("existing");
+  const incoming = writingStone("incoming", "Recovered words 中文");
+  storeStones(browser, [existing]);
+  browser.values.set("acta-diurna.locale.v1", "sv");
+  const otherKeys = [...browser.values].filter(([key]) => key !== STONES_KEY);
+  const tab = openTab(browser);
+  tab.show("pile");
+  await tab.chooseBackup(writingBackup([existing, incoming], { id: "draft", text: "Not restored yet", savedAt: "2026-12-07" }));
+  await tab.click("restore-writing-stones");
+  assert.deepEqual(saved(browser, STONES_KEY), [incoming, existing]);
+  assert.equal(browser.values.has(DRAFT_KEY), false);
+  assert.equal(tab.state.writingImport.stonesRestored, true);
+  assert.equal(tab.state.writingBackupNotice.key, "backup.oneStoneRestored");
+  const writes = browser.writes.length;
+  await tab.chooseBackup(writingBackup([existing, incoming]));
+  await tab.click("restore-writing-stones");
+  assert.equal(browser.writes.length, writes);
+  assert.deepEqual(saved(browser, STONES_KEY), [incoming, existing]);
+  assert.equal(tab.state.writingBackupNotice.values.count, 0);
+  assert.deepEqual([...browser.values].filter(([key]) => key !== STONES_KEY), otherKeys);
+});
+
+test("conflicting stone identities stop that collection before any additions are written", async () => {
+  const existing = writingStone("existing");
+  const conflicts = [{ ...existing, text: "Other words" },
+    { ...existing, createdAt: "2026-12-08T09:00:00Z" },
+    { ...existing, kind: "saved", sourceId: "size" }];
+  for (const conflict of conflicts) {
+    const browser = createBrowser();
+    storeStones(browser, [existing]);
+    const before = [...browser.values];
+    const tab = openTab(browser);
+    tab.show("pile");
+    await tab.chooseBackup(writingBackup([writingStone("new"), conflict]));
+    await tab.click("restore-writing-stones");
+    assert.equal(tab.state.writingBackupWarning, "backup.stoneConflict");
+    assert.equal(tab.state.writingImport.stonesRestored, false);
+    assert.equal(browser.writes.length, 0);
+    assert.deepEqual([...browser.values], before);
+  }
+});
+
+test("blocked storage, unavailable locks and failed stone writes leave existing writing intact", async () => {
+  for (const failure of ["read", "lock", "write"]) {
+    const browser = createBrowser();
+    storeStones(browser, [writingStone("existing")]);
+    const tab = openTab(browser);
+    tab.show("pile");
+    await tab.chooseBackup(writingBackup([writingStone("incoming")]));
+    if (failure === "read") browser.values.set(STONES_KEY, "not-json");
+    if (failure === "lock") tab.globals.navigator.locks = undefined;
+    if (failure === "write") browser.failWrites = true;
+    const before = [...browser.values];
+    await tab.click("restore-writing-stones");
+    assert.equal(tab.state.writingBackupWarning, { read: "backup.unreadable", lock: "backup.lock", write: "backup.restoreFailed" }[failure]);
+    assert.equal(tab.state.writingImport.stonesRestored, false);
+    assert.deepEqual([...browser.values], before);
+  }
+});
+
+test("queued stone restoration detects a conflicting record written before its lock is acquired", async () => {
+  const browser = createBrowser();
+  const incoming = writingStone("incoming", "Backup words");
+  const tab = openTab(browser);
+  tab.show("pile");
+  await tab.chooseBackup(writingBackup([incoming]));
+  let release;
+  const hold = browser.locks.request(STONES_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
+  await Promise.resolve();
+  const restoring = tab.click("restore-writing-stones");
+  storeStones(browser, [{ ...incoming, text: "Newer current words" }]);
+  const before = browser.values.get(STONES_KEY);
+  release();
+  await Promise.all([hold, restoring]);
+  assert.equal(tab.state.writingBackupWarning, "backup.stoneConflict");
+  assert.equal(browser.values.get(STONES_KEY), before);
+  assert.equal(browser.writes.length, 0);
+});
+
+test("checkpoint restoration preserves its exact words and never overwrites current unfinished writing", async () => {
+  const checkpoint = { id: "draft", text: " \tRecovered checkpoint 中文\n ", savedAt: "2026-12-07T09:00:00Z" };
+  for (const unfinished of ["", "My uncheckpointed words"]) {
+    const browser = createBrowser();
+    const tab = openTab(browser);
+    tab.state.draft = unfinished;
+    tab.show("pile");
+    await tab.chooseBackup(writingBackup([], checkpoint));
+    await tab.click("restore-writing-draft");
+    assert.deepEqual(saved(browser, DRAFT_KEY), [checkpoint]);
+    assert.equal(tab.state.draft, unfinished || checkpoint.text);
+    assert.equal(tab.state.writingImport.checkpointRestored, true);
+    assert.equal(browser.values.has(STONES_KEY), false);
+    assert.equal(openTab(browser).state.draft, checkpoint.text);
+  }
+});
+
+test("a different existing checkpoint is not replaced even after stones have been restored", async () => {
+  const browser = createBrowser();
+  const existing = storeCheckpoint(browser, "Current checkpoint");
+  const tab = openTab(browser);
+  tab.show("pile");
+  await tab.chooseBackup(writingBackup([writingStone("incoming")], { ...existing, text: "Backup checkpoint" }));
+  await tab.click("restore-writing-stones");
+  const before = browser.values.get(DRAFT_KEY);
+  await tab.click("restore-writing-draft");
+  assert.equal(tab.state.writingBackupWarning, "backup.draftConflict");
+  assert.equal(browser.values.get(DRAFT_KEY), before);
+  assert.equal(saved(browser, STONES_KEY)[0].id, "incoming");
+  assert.equal(tab.state.draft, existing.text);
+  assert.equal(tab.state.writingImport.stonesRestored, true);
+  assert.equal(tab.state.writingImport.checkpointRestored, false);
+});
+
+test("an identical checkpoint restoration is a no-write success, while malformed current data is left untouched", async () => {
+  const browser = createBrowser();
+  const checkpoint = storeCheckpoint(browser, "Current checkpoint");
+  const tab = openTab(browser);
+  tab.show("pile");
+  await tab.chooseBackup(writingBackup([], checkpoint));
+  await tab.click("restore-writing-draft");
+  assert.equal(tab.state.writingImport.checkpointRestored, true);
+  assert.equal(browser.writes.length, 0);
+  await tab.chooseBackup(writingBackup([], checkpoint));
+  browser.values.set(DRAFT_KEY, "not-json");
+  await tab.click("restore-writing-draft");
+  assert.equal(tab.state.writingBackupWarning, "backup.unreadable");
+  assert.equal(browser.values.get(DRAFT_KEY), "not-json");
+  assert.equal(browser.writes.length, 0);
+});
+
+test("empty backups never erase existing stones, checkpoints or unfinished words", async () => {
+  const browser = createBrowser();
+  storeStones(browser, [writingStone("existing")]);
+  storeCheckpoint(browser, "Current checkpoint");
+  const tab = openTab(browser);
+  tab.state.draft = "Current unfinished words";
+  tab.show("pile");
+  const before = [...browser.values];
+  await tab.chooseBackup(writingBackup());
+  await tab.click("restore-writing-stones");
+  await tab.click("restore-writing-draft");
+  assert.deepEqual([...browser.values], before);
+  assert.equal(tab.state.draft, "Current unfinished words");
+  assert.equal(browser.writes.length, 0);
+});
+
+test("backup previews and notices translate while external filenames are rendered as text", async () => {
+  for (const locale of ["en", "sv"]) {
+    const browser = createBrowser();
+    browser.values.set("acta-diurna.locale.v1", locale);
+    const tab = openTab(browser);
+    tab.show("pile");
+    await tab.chooseBackup(writingBackup([writingStone("one")]), '<img src=x onerror=alert(1)>.json');
+    assert.match(tab.root.innerHTML, /&lt;img src=x/);
+    assert.doesNotMatch(tab.root.innerHTML, /<img src=x/);
+    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("backup.rule")));
+    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("backup.contentsOne", { checkpoint: tab.t("backup.noCheckpoint") })));
+    await tab.click("restore-writing-stones");
+    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("backup.oneStoneRestored")));
+    assert.doesNotMatch(tab.root.innerHTML, /\bbackup\.[a-zA-Z]+/);
+  }
+});
+
+test("leaving while a file is read keeps the chosen route and does not restore anything", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  tab.show("pile");
+  let finish;
+  const reading = tab.chooseBackup(new Promise((resolve) => { finish = resolve; }));
+  assert.equal(tab.state.backupReading, true);
+  await tab.click("navigate", { screen: "write" });
+  finish(writingBackup([writingStone("incoming")]));
+  await reading;
+  assert.equal(tab.state.screen, "write");
+  assert.equal(tab.state.backupReading, false);
+  assert.equal(tab.state.writingImport.backup.stones.length, 1);
+  assert.equal(browser.writes.length, 0);
 });

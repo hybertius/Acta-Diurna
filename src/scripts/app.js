@@ -72,6 +72,10 @@ const state = {
   draftCheckpoint: loadDraftCheckpoint(),
   draft: initialDraftCheckpoint?.text ?? "",
   draftWarning: startupDraftWarning,
+  writingImport: null,
+  backupReading: false,
+  writingBackupWarning: null,
+  writingBackupNotice: null,
   removingStoneId: null,
   removingBooking: null,
 };
@@ -231,6 +235,144 @@ function hasUncheckpointedDraft() {
 
 function renderDraftWarning() {
   return state.draftWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.draftWarning))}</p>` : "";
+}
+
+function normalizeWritingStone({ id, kind, sourceId, text, createdAt }) {
+  return { id, kind, sourceId, text, createdAt };
+}
+
+function createWritingBackup() {
+  const stones = readStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id");
+  const checkpoint = readStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id")[0] ?? null;
+  const sourceIds = new Set(stones.map((stone) => stone.sourceId));
+  return {
+    format: "acta-diurna-writing",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    stones: stones.map(normalizeWritingStone),
+    checkpoint,
+    sources: landings.filter((landing) => sourceIds.has(landing.id))
+      .map(({ id, title, author, url }) => ({ id, title, author, url })),
+  };
+}
+
+function parseWritingBackup(text) {
+  let backup;
+  try {
+    backup = JSON.parse(text);
+  } catch {
+    throw new Error("backup-invalid");
+  }
+  if (
+    backup?.format !== "acta-diurna-writing" || backup.version !== 1 ||
+    typeof backup.exportedAt !== "string" || !Number.isFinite(Date.parse(backup.exportedAt)) ||
+    !Array.isArray(backup.stones) || !backup.stones.every(isValidStoredStone) ||
+    new Set(backup.stones.map((stone) => stone.id)).size !== backup.stones.length ||
+    (backup.checkpoint !== null && !isValidDraftCheckpoint(backup.checkpoint)) ||
+    !Array.isArray(backup.sources) || !backup.sources.every((source) => source &&
+      ["id", "title", "author", "url"].every((field) => typeof source[field] === "string"))
+  ) throw new Error("backup-invalid");
+  return {
+    stones: backup.stones.map(normalizeWritingStone),
+    checkpoint: backup.checkpoint ? {
+      id: "draft", text: backup.checkpoint.text, savedAt: backup.checkpoint.savedAt,
+    } : null,
+  };
+}
+
+function mergeWritingStones(current, incoming) {
+  const byId = new Map(current.map((stone) => [stone.id, stone]));
+  const additions = [];
+  for (const stone of incoming) {
+    const existing = byId.get(stone.id);
+    if (!existing) additions.push(stone);
+    else if (["kind", "sourceId", "text", "createdAt"].some((field) => existing[field] !== stone[field])) {
+      throw new Error("backup-stone-conflict");
+    }
+  }
+  return additions.length ? [...additions, ...current] : current;
+}
+
+async function readWritingBackup(file) {
+  if (!file || state.backupReading) return;
+  state.backupReading = true;
+  state.writingImport = null;
+  state.writingBackupWarning = null;
+  state.writingBackupNotice = null;
+  render();
+  try {
+    state.writingImport = {
+      fileName: file.name,
+      backup: parseWritingBackup(await file.text()),
+      stonesRestored: false,
+      checkpointRestored: false,
+    };
+  } catch (error) {
+    state.writingBackupWarning = error.message === "backup-invalid" ? "backup.invalid" : "backup.fileReadFailed";
+  } finally {
+    state.backupReading = false;
+    if (state.screen === "pile") {
+      render();
+      focusTarget("#writing-backup-heading");
+    }
+  }
+}
+
+async function restoreWritingStones() {
+  const preview = state.writingImport;
+  if (!preview || preview.stonesRestored || !preview.backup.stones.length) return;
+  state.writingBackupWarning = null;
+  state.writingBackupNotice = null;
+  let count = 0;
+  try {
+    state.stones = await updateStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id", (current) => {
+      const merged = mergeWritingStones(current, preview.backup.stones);
+      count = merged.length - current.length;
+      return merged;
+    });
+    stonesReadable = true;
+    state.stonesWarning = null;
+    preview.stonesRestored = true;
+    state.writingBackupNotice = { key: count === 1 ? "backup.oneStoneRestored" : "backup.stonesRestored", values: { count } };
+  } catch (error) {
+    state.writingBackupWarning = error.message === "backup-stone-conflict" ? "backup.stoneConflict"
+      : error.message === "storage-lock-unavailable" ? "backup.lock"
+        : error.message === "storage-read-unavailable" ? "backup.unreadable" : "backup.restoreFailed";
+  }
+  render();
+  statusRegion.textContent = state.writingBackupWarning ? t(state.writingBackupWarning)
+    : t(state.writingBackupNotice.key, state.writingBackupNotice.values);
+  focusTarget("#writing-backup-heading");
+}
+
+async function restoreWritingCheckpoint() {
+  const preview = state.writingImport;
+  if (!preview?.backup.checkpoint || preview.checkpointRestored) return;
+  state.writingBackupWarning = null;
+  state.writingBackupNotice = null;
+  try {
+    const items = await updateStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id", (current) => {
+      if (!current.length) return [preview.backup.checkpoint];
+      if (!sameDraftCheckpoint(current[0], preview.backup.checkpoint)) throw new Error("backup-draft-conflict");
+      return current;
+    });
+    const preservedDraft = state.draft.length > 0;
+    if (!preservedDraft) {
+      state.draftCheckpoint = items[0];
+      state.draft = items[0].text;
+    }
+    draftReadable = true;
+    state.draftWarning = null;
+    preview.checkpointRestored = true;
+    state.writingBackupNotice = { key: preservedDraft ? "backup.checkpointRestoredWithDraft" : "backup.checkpointRestored" };
+  } catch (error) {
+    state.writingBackupWarning = error.message === "backup-draft-conflict" ? "backup.draftConflict"
+      : error.message === "storage-lock-unavailable" ? "backup.lock"
+        : error.message === "storage-read-unavailable" ? "backup.unreadable" : "backup.restoreFailed";
+  }
+  render();
+  statusRegion.textContent = state.writingBackupWarning ? t(state.writingBackupWarning) : t(state.writingBackupNotice.key);
+  focusTarget("#writing-backup-heading");
 }
 
 function isValidStoredStone(stone) {
@@ -652,6 +794,33 @@ function renderHomeScreen() {
   appRoot.dataset.screen = "home";
 }
 
+function renderWritingBackup() {
+  const preview = state.writingImport;
+  return `
+    <section class="writing-backup" aria-labelledby="writing-backup-heading">
+      <h3 id="writing-backup-heading" tabindex="-1">${escapeHtml(t("backup.title"))}</h3>
+      <p class="prototype-note" id="writing-backup-scope">${escapeHtml(t("backup.scope"))}</p>
+      <div class="form-actions">
+        <button class="quiet-action" type="button" data-action="export-writing" ${state.backupReading ? "disabled" : ""}>${escapeHtml(t("backup.download"))}</button>
+        <label class="quiet-action backup-file-control" for="writing-backup-file">${escapeHtml(t("backup.choose"))}<input class="visually-hidden" id="writing-backup-file" type="file" accept=".json,application/json" aria-label="${escapeHtml(t("backup.choose"))}" aria-describedby="writing-backup-scope" ${state.backupReading ? "disabled" : ""}></label>
+      </div>
+      ${state.backupReading ? `<p class="prototype-note" role="status">${escapeHtml(t("backup.reading"))}</p>` : ""}
+      ${state.writingBackupWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.writingBackupWarning))}</p>` : ""}
+      ${state.writingBackupNotice ? `<p class="prototype-note" role="status">${escapeHtml(t(state.writingBackupNotice.key, state.writingBackupNotice.values))}</p>` : ""}
+      ${preview ? `<div class="backup-preview" role="group" aria-label="${escapeHtml(t("backup.preview"))}">
+        <p>${escapeHtml(t("backup.file", { name: preview.fileName }))}</p>
+        <p>${escapeHtml(t(preview.backup.stones.length === 1 ? "backup.contentsOne" : "backup.contents", { count: preview.backup.stones.length, checkpoint: t(preview.backup.checkpoint ? "backup.hasCheckpoint" : "backup.noCheckpoint") }))}</p>
+        <p>${escapeHtml(t("backup.rule"))}</p>
+        <div class="form-actions">
+          <button class="quiet-action" type="button" data-action="restore-writing-stones" ${preview.stonesRestored || !preview.backup.stones.length ? "disabled" : ""}>${escapeHtml(t(preview.stonesRestored ? "backup.stonesDone" : "backup.restoreStones"))}</button>
+          <button class="quiet-action" type="button" data-action="restore-writing-draft" ${preview.checkpointRestored || !preview.backup.checkpoint ? "disabled" : ""}>${escapeHtml(t(preview.checkpointRestored ? "backup.draftDone" : "backup.restoreDraft"))}</button>
+          <button class="text-action" type="button" data-action="cancel-writing-import">${escapeHtml(t("backup.cancel"))}</button>
+        </div>
+      </div>` : ""}
+    </section>
+  `;
+}
+
 function renderPileScreen() {
   appRoot.innerHTML = `
     ${renderHeader()}
@@ -673,6 +842,7 @@ function renderPileScreen() {
         </article>`;
       }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>${escapeHtml(t("pile.emptyTitle"))}</h3><p>${escapeHtml(t("pile.emptyFirst"))}<br>${escapeHtml(t("pile.emptyLast"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))} <span aria-hidden="true">→</span></button></div>`}
       <div class="privacy-note"><p>${escapeHtml(t("pile.storageNote"))}</p>${state.stones.length ? `<button class="quiet-action" type="button" data-action="export-stones">${escapeHtml(t("action.export"))}</button>` : ""}</div>
+      ${renderWritingBackup()}
     </section>
     ${renderFooter()}
   `;
@@ -1241,9 +1411,13 @@ function render() {
   window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);
 }
 
-appRoot.addEventListener("change", (event) => {
+appRoot.addEventListener("change", async (event) => {
   const control = event.target;
   if (state.saving) return;
+  if (control instanceof HTMLInputElement && control.id === "writing-backup-file") {
+    await readWritingBackup(control.files?.[0]);
+    return;
+  }
   if (control instanceof HTMLSelectElement && control.id === "interface-language") {
     changeLocale(control.value);
     return;
@@ -1416,6 +1590,44 @@ appRoot.addEventListener("click", async (event) => {
       statusRegion.textContent = t("notice.exported");
       break;
     }
+    case "export-writing": {
+      let backup;
+      state.writingBackupWarning = null;
+      state.writingBackupNotice = null;
+      try {
+        backup = createWritingBackup();
+      } catch {
+        state.writingBackupWarning = "backup.unreadable";
+        render();
+        statusRegion.textContent = t(state.writingBackupWarning);
+        focusTarget('[data-action="export-writing"]');
+        break;
+      }
+      const url = URL.createObjectURL(new Blob([`${JSON.stringify(backup, null, 2)}\n`], { type: "application/json;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `acta-diurna-writing-${domain.localDateKey(new Date())}.json`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      state.writingBackupNotice = { key: "backup.downloaded" };
+      render();
+      statusRegion.textContent = t("backup.downloaded");
+      focusTarget('[data-action="export-writing"]');
+      break;
+    }
+    case "restore-writing-stones":
+      await restoreWritingStones();
+      break;
+    case "restore-writing-draft":
+      await restoreWritingCheckpoint();
+      break;
+    case "cancel-writing-import":
+      state.writingImport = null;
+      state.writingBackupWarning = null;
+      state.writingBackupNotice = null;
+      render();
+      focusTarget("#writing-backup-file");
+      break;
     case "show-times":
       resetBookingContext();
       state.selectedTimeId = null;
