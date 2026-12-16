@@ -109,6 +109,8 @@ This iteration keeps the Swedish interface to avoid silently deciding the whole 
 
 For a future localisation pass, I would separate interface messages from source material, use locale-aware dates and test longer labels and Chinese typography. Translating navigation should not silently rewrite an attributed stone or replace its original. That is a proposed next step, not an implemented capability or a chosen localisation library.
 
+*Correction, 2026-12-16 (after Bird's first walk).* The two paragraphs above describe the 2026-12-04 iteration and were accurate when written. The localisation pass landed on 2026-12-08 in commit `9dc143a`: the shared header now offers English and Svenska, interface messages live in a catalogue in `src/scripts/locale.js`, and dates and export headings follow the chosen locale. Original excerpts and personal words are still never translated. The original sentences stay as written; see [Interface language](../README.md#interface-language) for the current behaviour.
+
 ## Technical boundaries and verification
 
 The app still uses plain HTML, CSS and JavaScript with no build dependency. Most interaction changes are in [app.js](../src/scripts/app.js); the reading layout is in [screens.css](../src/styles/screens.css), using the existing tokens and components.

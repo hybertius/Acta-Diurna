@@ -1,0 +1,16 @@
+The save-a-note path, step by step
+1. The Write screen is drawn, both buttons disabled. renderWriteScreen builds the form; the textarea is at app.js:863. "Keep draft for later" and "Add to my pile" start disabled because state.draft is empty.
+2. Typing only touches memory, not storage. Every keystroke hits the input listener at app.js:1793: it copies the text into state.draft and re-checks the two buttons' disabled state. Nothing is written to disk yet — which is why an unkept draft is lost on reload (and why closing the tab triggers the browser's unsaved-work warning, app.js:1825).
+3. Submitting is guarded, then handed to saveStones. The submit listener at app.js:1804 stops the browser's normal form post, then refuses if a save is already running, the text is blank, over 4000 chars, or storage was unreadable.
+4. The write itself is locked. updateStoredItems takes an exclusive Web Lock on the storage key, re-reads the current list inside that lock, prepends the new stone, and writes back. That read-inside-the-lock is deliberate: reading first and locking later would still let two tabs clobber each other. The new stone gets a random id, kind: "own", sourceId: null, and an ISO timestamp (app.js:1811).
+5. Success tidies up and moves on. It clears any matching draft checkpoint (clearDraftCheckpoint), empties the draft, navigates to the pile, and puts a calm message in the hidden live region for screen readers. On failure it keeps your words and returns focus to the textarea — no false success.
+6. The pile redraws with escaping. renderPileScreen pipes every stone's text through escapeHtml at app.js:837.
+What I verified in the browser, not just by reading
+Typed a note containing <b>…</b> and &. After saving, the rendered HTML was &lt;b&gt;…&amp; and zero <b> elements existed in the pile — markup stays literal text, no injection.
+localStorage["acta-diurna.stones.v1"] held exactly one item: kind:"own", sourceId:null, raw text intact, ISO date.
+acta-diurna.draft.v1 was null (no checkpoint was kept, so there was nothing to clear), and acta-diurna.locale.v1 was null (English is the default and isn't written until you change it).
+After a full reload the stone was still there with no startup warning — so loadStones and its validator isValidStoredStone round-trip cleanly.
+Two honest caveats
+node isn't on this shell's PATH, so I couldn't run tests/reliability.test.mjs here. The browser checks above cover the save path's real behaviour instead.
+One stale line in the pull: docs/Acta Diurna - Cairns front.md:108 says "There is no language switcher or translation catalogue yet", but the language combobox and locale.js landed on 2026-12-08, after that doc was written. Small touch-up candidate.
+The server is still running at http://127.0.0.1:8000/src/, and I left the browser tab open on the pile with the test stone ("Noticed the frost on the rail…") so you can look at it — say the word and I'll remove the stone and stop the server.

@@ -1,0 +1,16 @@
+{
+  "format": "acta-diurna-writing",
+  "version": 1,
+  "exportedAt": "2026-12-16T15:52:36.372Z",
+  "stones": [
+    {
+      "id": "9eeaed3f-53ca-40ab-920c-324caf46447b",
+      "kind": "own",
+      "sourceId": null,
+      "text": "Qoder's note after Bird's first walk — 2026-12-16. What held up: the save-a-note path is sound. Markup stays literal text in the pile (escaped, no injection), a saved stone survives a full reload, and nothing is sent anywhere. Open item: docs/Acta Diurna - Cairns front.md:108 still says there is no language switcher or translation catalogue yet — the language combobox and locale.js landed 2026-12-08.",
+      "createdAt": "2026-12-16T15:47:27.886Z"
+    }
+  ],
+  "checkpoint": null,
+  "sources": []
+}

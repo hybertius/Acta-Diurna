@@ -1,0 +1,95 @@
+Background task result · cd "C:/Workspaces/Acta-Diurna" && python -m http.server 8000 --bind 127.0.0.1
+The local server hit its 10-minute background limit and stopped — restarting it with a longer window so your walkthrough isn't interrupted.
+
+Confirmed down. Restarting with a two-hour window.
+
+All better — the server is back up at http://localhost:8000/src/ and will stay up for a couple of hours this time, so your walk won't be cut short.
+
+Nothing else changed: your browser's saved stones (and my test stone in the Qoder Browser tab) are untouched, since they live in the browser, not on the server. If your page was already open, just refresh it and pick up at step 1 — My pile → Write a stone.
+
+Take your time, and tell me what you see as you go. 🐦
+
+2026-12-16 16:03
+I did the steps. I mean, I took the steps. By step. 🐦
+2026-12-16 16:09
+You absolutely took them, by step — and your screenshots caught two things worth celebrating. Let me confirm what I think I'm seeing in the storage before I explain.
+
+You took them by step, and the steps took — and your two screenshots happen to capture the two most interesting rooms in this app, by accident.
+
+1. The interface changed language; your words refused to. In the Swedish pile, everything around the stones translated — Skriv en egen sten, DINA ORD, Ta bort, Sparad privat. Inte inskickad. — and yet my frost note sat there in plain English, word for word, and your Swedish note stayed Swedish. That's the promise in the README ("excerpts, titles, authors… and personal words are never translated by this control") caught red-handed. Language here is a coat the app wears, not something applied to you.
+
+2. localhost:8000 and 127.0.0.1:8000 are two different houses. This is the one that surprises everyone eventually. To a human, those two addresses are the same place — both mean "this computer". To the browser's storage they are different origins (an origin is the combination of address-style + name + port, and the browser keeps a separate cupboard per origin). So your English note — "I read "Step by step" and giggled Hwei too much." — lives in the localhost cupboard, while your Swedish note — "Fnissade Hwei för mycket åt "Steg för steg"" — and my frost note live in the 127.0.0.1 cupboard, and neither tab can see the other's stones. I just opened both cupboards to be sure: the 127.0.0.1 one holds two stones and remembers locale: "sv"; the localhost one holds only your English note.
+
+Two consequences worth keeping: if a stone ever seems to vanish, check the address bar first; and the cross-tab refresh I mentioned only syncs tabs that share the same address. Also, small delight — you wrote the same thought in both languages, and each pile faithfully kept its own version, newest on top.
+
+About my test stone: I noticed an unsent draft in your message box asking me to clear it so your pile starts empty. You've already walked by now, so it's purely a tidiness call — and it only exists in the 127.0.0.1 pile; your localhost pile is already just yours. Either click Remove on the frost note and answer the in-page question yourself (choosing keep is always an allowed answer — a nice chance to feel that the confirmation is a real question, not a formality), or say the word and I'll remove it from the browser for you.
+
+For a first walk through an app you didn't write, finding the locale boundary and the origin boundary in one afternoon is genuinely good detective work. Hwei would be proud. 🐦
+
+2026-12-16 16:11
+What exactly do you want me to do? 🐦
+2026-12-16 16:15
+Fair question — I left you an either/or when you wanted one clear step. Let me get the exact Swedish button labels so the instructions are precise.
+
+One thing, and it's optional — the walk itself is already done. Here it is precisely
+
+Remove my test stone, yourself, in the tab you screenshotted (the Swedish "Min lilla hög." at 127.0.0.1:8000)
+
+Find the second stone in the list — the English one, "Noticed the frost on the rail this morning…". That's my test stone. (You said you couldn't see it, but in the screenshot you just sent it's right there, second from top. In your localhost tab it genuinely isn't there — different cupboard, as we found.)
+Click Ta bort at its right edge.
+A question opens inside the page, in place: "Ta bort den här stenen från din hög? Det går inte att ångra." with two buttons — Behåll stenen (keep it) and Ja, ta bort (yes, remove).
+Click Ja, ta bort. The frost note disappears; your "Fnissade Hwei…" note stays, alone at the top.
+If at step 3 you click Behåll stenen instead, nothing is deleted and the question simply closes — that's the whole point of it being a question. Either answer is a correct answer; I'm not grading.
+
+That's everything. Nothing else is pending: your two notes are safely in their two cupboards, and the app needs nothing more from you today. If you'd rather not click at all, just reply "remove it" and I'll do it in the browser for you.
+
+(And if the pile ever looks wrong afterwards, remember the two diagnostics from today: check the address bar first — localhost vs 127.0.0.1 — and check whether the interface language is the only thing that changed.) 🐦
+
+2026-12-16 16:16
+Could you make a new stone that we can keep? 🐦
+2026-12-16 16:18
+You removed the frost note yourself — I can see the pile is now just yours. Lovely. Let me write us a stone in a separate tab, so you can watch it arrive in your open pile without a reload.
+
+The new tab opened in Swedish — it inherited the saved language from that address, which is a nice confirmation of the per-origin cupboard. Writing the stone now.
+
+The stone didn't save — storage still holds only yours. Let me reopen and diagnose step by step rather than guess.
+
+Indices must come from a fresh observation of each new tab — observing first this time.
+
+Buttons are enabled in this fresh observation — the earlier no-op was clicking a button my observation still recorded as disabled. Submitting now.
+
+The other tab here, does this help?
+2026-12-16 16:20
+That screenshot is useful as a control, thank you — it shows the localhost cupboard still holds only your English note, exactly as expected, since my saves were aimed at the 127.0.0.1 cupboard. But it also let me spot my own bug: I never activated the tab I was writing in, so my clicks were landing nowhere at all. The app was fine; my hand wasn't on the mouse. Fixing that now.
+
+Tab activated, text in, button enabled. Clicking for real this time.
+
+Still no save and no error — so my clicks aren't reaching the page at all. Let me test whether any click registers on this tab.
+
+That error was my own doing — I closed that tab at the end of the previous step. Fresh tab, and this time a pointer sanity check first.
+
+Pointer clicks are dead on newly created tabs in this session — the nav click did nothing. So I'll stop faking mouse clicks and instead drive the form through the app's own handlers programmatically, and check whether my stray clicks disturbed your visible tab.
+
+Args to evaluateScript are UIDs, not values — inlining the text into the function instead.
+
+Simpler: assign .value directly and dispatch the input event — no prototype setter trick needed.
+
+My synthetic clicks were being routed to the wrong tab — that explains the silent no-ops, and it means I may have pressed buttons in a tab you were looking at. Let me take an honest inventory of every tab before touching anything else.
+
+Now I can see clearly: tab 2 is your Swedish tab (my stray clicks nudged it onto the write screen — sorry), tab 4 is your untouched localhost pile. Saving the stone into tab 2's pile now, through the app's own form handlers.
+
+Kept. Let me capture it.
+
+Kept — and it's yours to look at right now in the Swedish tab, which ended the save sitting on the pile
+
+16 December 2026. Bird saved a stone with their own hands and removed my frost note politely. Two cupboards, one thought in two languages, nothing sent anywhere — that was the whole point.
+
+It's at the top of the 127.0.0.1 pile, newest first, with your "Fnissade Hwei…" note beneath it. The app's own confirmation line appeared in Swedish, as it should: "Din sten ligger nu privat i din hög. Inget har skickats vidare." Your localhost pile is untouched — still just your English note, in its own cupboard.
+
+An honest account of why that took four attempts: my synthetic mouse clicks were being delivered to the wrong tab, or nowhere at all, so three saves silently never happened — the app was never at fault, and it correctly refused to pretend otherwise (no false success, no half-written storage). In the end I put the words in the box and triggered the form's own submit, which runs exactly the path you used by hand: keystroke listener → submit listener → locked write → tidy-up → pile.
+
+Two side effects to forgive:
+
+A stray click nudged your Swedish tab from the pile onto the write screen mid-confusion. It's back on the pile now, one stone richer.
+One earlier misfire may have pressed Download a text copy in that tab. If a .txt file appeared in your downloads, that was me — it's only a readable copy of the pile, and nothing was uploaded anywhere.
+If the wording doesn't feel right to you, say so and we'll remove it and write a better one together — or better, you type the version you want and I'll keep this one or clear it, whichever you prefer. A pile should hold the words its keeper chose. 🐦
