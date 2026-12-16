@@ -6,6 +6,7 @@ const STORAGE_KEY = "training-planner.scheduled-activities.v1";
 const PREFERENCES_STORAGE_KEY = "training-planner.user-preferences.v1";
 const STONES_STORAGE_KEY = "acta-diurna.stones.v1";
 const LOCALE_STORAGE_KEY = "acta-diurna.locale.v1";
+const DRAFT_STORAGE_KEY = "acta-diurna.draft.v1";
 const landings = [
   {
     id: "size",
@@ -37,8 +38,11 @@ let startupStorageWarning = null;
 let startupPreferencesWarning = null;
 let startupStonesWarning = null;
 let startupLocaleWarning = null;
+let startupDraftWarning = null;
+let initialDraftCheckpoint = null;
 let stonesReadable = true;
 let bookingsReadable = true;
+let draftReadable = true;
 
 if (
   !domain ||
@@ -65,7 +69,9 @@ const state = {
   stones: loadStones(),
   stonesWarning: startupStonesWarning,
   landingIndex: 0,
-  draft: "",
+  draftCheckpoint: loadDraftCheckpoint(),
+  draft: initialDraftCheckpoint?.text ?? "",
+  draftWarning: startupDraftWarning,
   removingStoneId: null,
   removingBooking: null,
 };
@@ -125,22 +131,106 @@ async function updateStoredItems(key, validateItem, identity, update) {
   state.saving = true;
   appRoot.inert = true;
   appRoot.setAttribute("aria-busy", "true");
+  let lockEntered = false;
   try {
     if (!navigator.locks) throw new Error("storage-lock-unavailable");
     return await navigator.locks.request(key, { mode: "exclusive" }, () => {
+      lockEntered = true;
       // Read and write under the same lock; a fresh read alone still races other tabs.
-      const current = readStoredItems(key, validateItem, identity);
+      let current;
+      try {
+        current = readStoredItems(key, validateItem, identity);
+      } catch {
+        throw new Error("storage-read-unavailable");
+      }
       const items = update(current);
       if (items !== current) {
         window.localStorage.setItem(key, JSON.stringify({ version: 1, items }));
       }
       return items;
     });
+  } catch (error) {
+    if (!lockEntered) throw new Error("storage-lock-unavailable");
+    throw error;
   } finally {
     state.saving = false;
     appRoot.inert = false;
     appRoot.removeAttribute("aria-busy");
   }
+}
+
+function isValidDraftCheckpoint(checkpoint) {
+  return checkpoint && checkpoint.id === "draft" &&
+    typeof checkpoint.text === "string" && checkpoint.text.trim().length > 0 && checkpoint.text.length <= 4000 &&
+    typeof checkpoint.savedAt === "string" && Number.isFinite(Date.parse(checkpoint.savedAt));
+}
+
+function sameDraftCheckpoint(left, right) {
+  if (!left || !right) return left === right;
+  return left.text === right.text && left.savedAt === right.savedAt;
+}
+
+function loadDraftCheckpoint() {
+  try {
+    initialDraftCheckpoint = readStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id")[0] ?? null;
+    return initialDraftCheckpoint;
+  } catch (error) {
+    console.error("Unable to read the draft checkpoint.", error);
+    draftReadable = false;
+    startupDraftWarning = "warning.draftRead";
+    return null;
+  }
+}
+
+async function keepDraftCheckpoint() {
+  const text = state.draft;
+  const expected = state.draftCheckpoint;
+  try {
+    const items = await updateStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id", (current) => {
+      if (!sameDraftCheckpoint(current[0] ?? null, expected)) throw new Error("draft-changed");
+      return [{ id: "draft", text, savedAt: new Date().toISOString() }];
+    });
+    state.draftCheckpoint = items[0];
+    draftReadable = true;
+    state.draftWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to keep the draft checkpoint.", error);
+    if (error.message === "storage-read-unavailable") draftReadable = false;
+    state.draftWarning = error.message === "storage-lock-unavailable"
+      ? "warning.draftLock"
+      : error.message === "storage-read-unavailable" ? "warning.draftRead"
+        : error.message === "draft-changed" ? "warning.draftChanged" : "warning.draftSave";
+    return false;
+  }
+}
+
+async function clearDraftCheckpoint(expected) {
+  if (!expected) return;
+  try {
+    await updateStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id", (items) =>
+      sameDraftCheckpoint(items[0] ?? null, expected) ? [] : items);
+    state.draftCheckpoint = null;
+    state.draftWarning = null;
+  } catch (error) {
+    console.error("Unable to clear the draft checkpoint after saving a stone.", error);
+    state.draftWarning = "warning.draftClear";
+  }
+}
+
+function hasUncheckpointedDraft() {
+  if (!state.draft.trim() && !state.draftCheckpoint) return false;
+  if (!draftReadable || state.draft !== state.draftCheckpoint?.text) return true;
+  try {
+    const current = readStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id")[0] ?? null;
+    return !sameDraftCheckpoint(current, state.draftCheckpoint);
+  } catch {
+    return true;
+  }
+}
+
+function renderDraftWarning() {
+  return state.draftWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.draftWarning))}</p>` : "";
 }
 
 function isValidStoredStone(stone) {
@@ -524,7 +614,7 @@ function renderHomeScreen() {
           <p class="eyebrow"><time datetime="${domain.localDateKey(today)}">${escapeHtml(dateLabel)}</time></p>
           <h2 id="home-heading" tabindex="-1">${escapeHtml(t("home.titleFirst"))}<br>${escapeHtml(t("home.titleLast"))}</h2>
           <p class="intro-copy">${escapeHtml(t("home.introFirst"))}<br class="desktop-break"> ${escapeHtml(t("home.introLast"))}</p>
-          <button class="text-action" type="button" data-action="navigate" data-screen="write">${escapeHtml(t("action.write"))} <span aria-hidden="true">↗</span></button>
+          <button class="text-action" type="button" data-action="navigate" data-screen="write">${escapeHtml(t(state.draft.trim() ? "action.resumeDraft" : "action.write"))} <span aria-hidden="true">↗</span></button>
         </div>
         <figure class="day-landscape"><img src="../assets/2.png" width="1024" height="1536" alt="${escapeHtml(t("home.imageAlt"))}"><figcaption>${escapeHtml(t("home.imageCaption"))}</figcaption></figure>
       </div>
@@ -539,6 +629,7 @@ function renderHomeScreen() {
           </div>
           <p class="prototype-note">${escapeHtml(t("home.selectionNote"))}</p>
           ${renderStonesWarning()}
+          ${renderDraftWarning()}
         </article>
         <aside class="day-aside" aria-label="${escapeHtml(t("home.otherPaths"))}">
           <article class="day-plan">
@@ -569,6 +660,7 @@ function renderPileScreen() {
       <div class="page-title-row"><h2 id="pile-heading" tabindex="-1">${escapeHtml(t("pile.title"))}</h2><button class="quiet-action" type="button" data-action="navigate" data-screen="write">${escapeHtml(t("action.write"))}</button></div>
       <p class="intro-copy">${escapeHtml(t("pile.intro"))}</p>
       ${renderStonesWarning()}
+      ${renderDraftWarning()}
       ${state.stones.length ? `<div class="stone-list">${state.stones.map((stone) => {
         const source = landings.find((landing) => landing.id === stone.sourceId);
         return `<article class="kept-stone">
@@ -588,6 +680,7 @@ function renderPileScreen() {
 }
 
 function renderWriteScreen() {
+  const checkpointKept = state.draft.trim() && !hasUncheckpointedDraft();
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="reading-screen writing-screen" aria-labelledby="write-heading">
@@ -600,6 +693,10 @@ function renderWriteScreen() {
         <textarea id="stone-text" name="text" maxlength="4000" rows="7" aria-describedby="stone-help" placeholder="${escapeHtml(t("write.placeholder"))}">${escapeHtml(state.draft)}</textarea>
         <p id="stone-help">${escapeHtml(t("write.help"))}</p>
         ${renderStonesWarning()}
+        ${renderDraftWarning()}
+        <div class="form-actions"><button class="quiet-action" type="button" data-action="keep-draft" aria-describedby="draft-help" ${!state.draft.trim() || !draftReadable || checkpointKept ? "disabled" : ""}>${escapeHtml(t(checkpointKept ? "write.checkpointKept" : "write.checkpoint"))}</button></div>
+        <p class="prototype-note" id="draft-help">${escapeHtml(t("write.checkpointHelp"))}</p>
+        ${state.draftCheckpoint ? `<p class="prototype-note">${escapeHtml(t("write.checkpointStatus", { date: formatDate(new Date(state.draftCheckpoint.savedAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }))}</p>` : ""}
         <div class="form-actions"><button class="solid-action" type="submit" ${!state.draft.trim() || !stonesReadable ? "disabled" : ""}>${escapeHtml(t("write.save"))}</button><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))}</button></div>
       </form>
     </section>
@@ -1274,6 +1371,14 @@ appRoot.addEventListener("click", async (event) => {
       focusTarget(kept ? '[data-action="next-landing"]' : '[data-action="keep-landing"]');
       break;
     }
+    case "keep-draft": {
+      if (!draftReadable || !state.draft.trim() || state.draft.length > 4000) break;
+      const kept = await keepDraftCheckpoint();
+      render();
+      statusRegion.textContent = t(kept ? "notice.draftKept" : state.draftWarning);
+      focusTarget("#stone-text");
+      break;
+    }
     case "remove-stone":
       state.removingStoneId = actionButton.dataset.stoneId;
       render();
@@ -1477,6 +1582,10 @@ appRoot.addEventListener("input", (event) => {
   if (event.target instanceof HTMLTextAreaElement && event.target.id === "stone-text") {
     state.draft = event.target.value;
     appRoot.querySelector('#stone-form button[type="submit"]').disabled = !state.draft.trim() || !stonesReadable;
+    const checkpoint = appRoot.querySelector('[data-action="keep-draft"]');
+    const kept = state.draft.trim() && !hasUncheckpointedDraft();
+    checkpoint.disabled = !state.draft.trim() || !draftReadable || kept;
+    checkpoint.textContent = t(kept ? "write.checkpointKept" : "write.checkpoint");
   }
 });
 
@@ -1486,10 +1595,12 @@ appRoot.addEventListener("submit", async (event) => {
   const text = String(new FormData(event.target).get("text") ?? "");
   if (state.saving || !text.trim() || text.length > 4000 || !stonesReadable) return;
   state.draft = text;
+  const checkpoint = state.draftCheckpoint;
   if (await saveStones((items) => [{
     id: crypto.randomUUID(), kind: "own", sourceId: null,
     text, createdAt: new Date().toISOString(),
   }, ...items])) {
+    await clearDraftCheckpoint(checkpoint);
     state.draft = "";
     navigate("pile");
     statusRegion.textContent = t("notice.written");
@@ -1500,7 +1611,7 @@ appRoot.addEventListener("submit", async (event) => {
 });
 
 window.addEventListener("beforeunload", (event) => {
-  if (state.draft.trim() || state.saving) {
+  if (state.saving || hasUncheckpointedDraft()) {
     event.preventDefault();
     event.returnValue = "";
   }

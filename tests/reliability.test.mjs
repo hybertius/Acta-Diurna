@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 
 const BOOKING_KEY = "training-planner.scheduled-activities.v1";
 const STONES_KEY = "acta-diurna.stones.v1";
+const DRAFT_KEY = "acta-diurna.draft.v1";
 const source = (file) => readFileSync(new URL(`../src/scripts/${file}`, import.meta.url), "utf8");
 const appSource = [
   source("locale.js").replace("export { locales, messages, translate };", ""),
@@ -111,12 +112,32 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
       form.text = text;
       return appEvents.get("submit")({ target: form, preventDefault() {} });
     },
+    input(text) {
+      const textarea = new Textarea();
+      textarea.id = "stone-text";
+      textarea.value = text;
+      return appEvents.get("input")({ target: textarea });
+    },
     fire(name, event = {}) { return windowEvents.get(name)?.(event); },
     show(screen) { tab.state.screen = screen; tab.render(); },
   });
 }
 
 const saved = (browser, key) => JSON.parse(browser.values.get(key) ?? '{"items":[]}').items;
+function storeCheckpoint(browser, text, savedAt = "2026-12-07T09:00:00.000Z") {
+  const item = { id: "draft", text, savedAt };
+  browser.values.set(DRAFT_KEY, JSON.stringify({ version: 1, items: [item] }));
+  return item;
+}
+
+function assertUnloadWarning(tab, expected) {
+  let prevented = false;
+  const event = { preventDefault() { prevented = true; } };
+  tab.fire("beforeunload", event);
+  assert.equal(prevented, expected);
+  assert.equal(event.returnValue, expected ? "" : undefined);
+}
+
 function chooseBooking(tab, index = 0) {
   const slot = tab.getAvailableTimeSlots()[index];
   tab.state.selectedTimeId = slot.id;
@@ -1171,4 +1192,641 @@ test("the saved-booking list appears only on Planning, never home or booking-flo
   assertNoList();
   assert.equal(browser.values.get(BOOKING_KEY), before);
   assert.equal(browser.writes.length, 0);
+});
+
+test("missing and empty draft collections restore no checkpoint without writing", () => {
+  for (const raw of [undefined, JSON.stringify({ version: 1, items: [] })]) {
+    const browser = createBrowser();
+    if (raw !== undefined) browser.values.set(DRAFT_KEY, raw);
+    const tab = openTab(browser);
+    assert.equal(tab.state.draftCheckpoint, null);
+    assert.equal(tab.state.draft, "");
+    assert.equal(tab.state.draftWarning, null);
+    assert.equal(browser.values.get(DRAFT_KEY), raw);
+    assert.equal(browser.writes.length, 0);
+    assertUnloadWarning(tab, false);
+  }
+});
+
+test("an explicit checkpoint round-trips exact Unicode and whitespace without a stone or booking", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser, "2026-12-07T09:00:00Z");
+  const text = " \tÅäö 中文 𝄞 e\u0301\n<keep & \"these\" 'words'>\r\n\u00a0  ";
+  tab.show("write");
+  tab.input(text);
+  await tab.click("keep-draft");
+  const item = { id: "draft", text, savedAt: "2026-12-07T09:00:00.000Z" };
+  assert.deepEqual(JSON.parse(browser.values.get(DRAFT_KEY)), { version: 1, items: [item] });
+  assert.deepEqual({ ...tab.state.draftCheckpoint }, item);
+  assert.equal(tab.state.draft, text);
+  assert.equal(tab.state.draftWarning, null);
+  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
+  assert.equal(browser.values.has(STONES_KEY), false);
+  assert.equal(browser.values.has(BOOKING_KEY), false);
+  assert.equal(tab.state.stones.length, 0);
+  assert.equal(tab.state.scheduledActivities.length, 0);
+
+  const writes = browser.writes.length;
+  const restored = openTab(browser);
+  assert.equal(restored.state.draft, text);
+  assert.deepEqual({ ...restored.state.draftCheckpoint }, item);
+  assert.equal(restored.state.draftWarning, null);
+  restored.show("write");
+  assert.match(restored.root.innerHTML, /&lt;keep &amp;/);
+  assert.doesNotMatch(restored.root.innerHTML, /<keep &/);
+  assertUnloadWarning(restored, false);
+  assert.equal(browser.writes.length, writes);
+});
+
+test("updating a checkpoint preserves the 4000-character boundary and keeps one item", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser, "2026-12-07T09:00:00Z");
+  tab.show("write");
+  tab.input("Earlier words");
+  await tab.click("keep-draft");
+  const earlier = saved(browser, DRAFT_KEY)[0];
+  const text = ` \t${"界".repeat(3996)}\n `;
+  assert.equal(text.length, 4000);
+  tab.setTime("2026-12-07T09:01:00Z");
+  tab.input(text);
+  await tab.click("keep-draft");
+  const items = saved(browser, DRAFT_KEY);
+  assert.deepEqual(items, [{ id: "draft", text, savedAt: "2026-12-07T09:01:00.000Z" }]);
+  assert.notEqual(items[0].savedAt, earlier.savedAt);
+  assert.equal(tab.state.draft, text);
+  assert.deepEqual({ ...tab.state.draftCheckpoint }, items[0]);
+  assert.equal(openTab(browser).state.draft, text);
+  assert.ok(browser.writes.every(({ key }) => key === DRAFT_KEY));
+});
+
+test("typing, navigation, history and refresh never autosave new or restored words", async () => {
+  for (const restored of [false, true]) {
+    const browser = createBrowser();
+    if (restored) storeCheckpoint(browser, "Previously kept words");
+    const before = [...browser.values];
+    const tab = openTab(browser);
+    const text = " \tUncheckpointed 中文 𝄞\n<still writing>  ";
+    await tab.click("navigate", { screen: "write" });
+    tab.input(text);
+    for (const screen of ["home", "pile", "write"]) {
+      await tab.click("navigate", { screen });
+      assert.equal(tab.state.draft, text);
+    }
+    tab.globals.window.location.hash = "#home";
+    tab.fire("popstate");
+    tab.fire("focus");
+    tab.fire("storage", { storageArea: browser.localStorage, key: STONES_KEY });
+    assert.equal(tab.state.draft, text);
+    assert.deepEqual([...browser.values], before);
+    assert.equal(browser.writes.length, 0);
+    assert.equal(openTab(browser).state.draft, restored ? "Previously kept words" : "");
+    assert.equal(browser.writes.length, 0);
+  }
+});
+
+test("checkpoint write failures preserve the tab's words and prior checkpoint for retry", async () => {
+  for (const restored of [false, true]) {
+    const browser = createBrowser();
+    const prior = restored ? storeCheckpoint(browser, "Previously kept") : null;
+    const before = browser.values.get(DRAFT_KEY);
+    const tab = openTab(browser);
+    const text = "  Keep my changed words 中文\n ";
+    tab.show("write");
+    tab.input(text);
+    browser.failWrites = true;
+    await tab.click("keep-draft");
+    assert.equal(tab.state.draft, text);
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    if (prior) assert.deepEqual({ ...tab.state.draftCheckpoint }, prior);
+    else assert.equal(tab.state.draftCheckpoint, null);
+    assert.equal(tab.state.draftWarning, "warning.draftSave");
+    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.draftSave")));
+    assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
+    assert.equal(saved(browser, STONES_KEY).length, 0);
+    assert.equal(saved(browser, BOOKING_KEY).length, 0);
+    assert.equal(Boolean(tab.state.saving), false);
+    assertUnloadWarning(tab, true);
+
+    browser.failWrites = false;
+    await tab.click("keep-draft");
+    assert.equal(saved(browser, DRAFT_KEY)[0].text, text);
+    assert.equal(tab.state.draftWarning, null);
+    assert.equal(tab.state.draft, text);
+    assertUnloadWarning(tab, false);
+  }
+});
+
+test("missing and rejected locks refuse checkpoint writes with a draft-specific warning", async () => {
+  for (const locks of [undefined, { request: () => Promise.reject(new Error("Lock request rejected")) }]) {
+    const browser = createBrowser();
+    const prior = storeCheckpoint(browser, "Previously kept");
+    const before = browser.values.get(DRAFT_KEY);
+    const tab = openTab(browser);
+    tab.show("write");
+    tab.input("This tab's unsaved words");
+    tab.globals.navigator.locks = locks;
+    await tab.click("keep-draft");
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    assert.equal(browser.writes.length, 0);
+    assert.equal(tab.state.draft, "This tab's unsaved words");
+    assert.deepEqual({ ...tab.state.draftCheckpoint }, prior);
+    assert.equal(tab.state.draftWarning, "warning.draftLock");
+    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.draftLock")));
+    assert.equal(Boolean(tab.state.saving), false);
+    assertUnloadWarning(tab, true);
+  }
+});
+
+test("blocked checkpoint reads never write a checkpoint but ordinary stone writing remains usable", async () => {
+  const browser = createBrowser();
+  storeCheckpoint(browser, "Unavailable checkpoint");
+  const before = browser.values.get(DRAFT_KEY);
+  const read = browser.localStorage.getItem;
+  browser.localStorage.getItem = (key) => {
+    if (key === DRAFT_KEY) throw new Error("Storage blocked");
+    return read(key);
+  };
+  const tab = openTab(browser);
+  assert.equal(tab.state.draftCheckpoint, null);
+  assert.equal(tab.state.draftWarning, "warning.draftRead");
+  assert.equal(browser.writes.length, 0);
+  assertUnloadWarning(tab, false);
+  tab.show("write");
+  tab.input("Ordinary note 中文");
+  await tab.click("keep-draft");
+  assert.equal(tab.state.draft, "Ordinary note 中文");
+  assert.equal(tab.state.draftWarning, "warning.draftRead");
+  assert.equal(browser.writes.length, 0);
+  await tab.submit("Ordinary note 中文");
+  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["Ordinary note 中文"]);
+  assert.equal(tab.state.draft, "");
+  assert.equal(browser.values.get(DRAFT_KEY), before);
+  assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
+});
+
+test("malformed checkpoint collections remain untouched without disabling ordinary notes", async () => {
+  const item = { id: "draft", text: "Original words", savedAt: "2026-12-07T09:00:00.000Z" };
+  const malformed = [
+    "not-json", "null",
+    JSON.stringify({ version: 99, items: [] }),
+    JSON.stringify({ version: 1 }),
+    JSON.stringify({ version: 1, items: null }),
+    JSON.stringify({ version: 1, items: [item, { ...item, text: "Second checkpoint" }] }),
+    ...[
+      { ...item, id: "other" },
+      { ...item, text: 42 },
+      { ...item, text: "界".repeat(4001) },
+      { ...item, savedAt: "not-a-date" },
+      { ...item, savedAt: null },
+    ].map((invalid) => JSON.stringify({ version: 1, items: [invalid] })),
+  ];
+  for (const raw of malformed) {
+    const browser = createBrowser();
+    browser.values.set(DRAFT_KEY, raw);
+    const tab = openTab(browser);
+    assert.equal(tab.state.draftCheckpoint, null, raw);
+    assert.equal(tab.state.draft, "", raw);
+    assert.equal(tab.state.draftWarning, "warning.draftRead", raw);
+    assert.equal(browser.writes.length, 0, raw);
+    assertUnloadWarning(tab, false);
+    tab.show("write");
+    tab.input("Keep these ordinary words");
+    await tab.click("keep-draft");
+    assert.equal(tab.state.draft, "Keep these ordinary words", raw);
+    assert.equal(tab.state.draftWarning, "warning.draftRead", raw);
+    assert.equal(browser.values.get(DRAFT_KEY), raw);
+    assert.equal(browser.writes.length, 0, raw);
+    await tab.submit("Keep these ordinary words");
+    assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["Keep these ordinary words"], raw);
+    assert.equal(browser.values.get(DRAFT_KEY), raw);
+    assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY], raw);
+  }
+});
+
+test("a checkpoint that becomes malformed after restore is reread and never overwritten", async () => {
+  const browser = createBrowser();
+  storeCheckpoint(browser, "Previously kept words");
+  const tab = openTab(browser);
+  tab.show("write");
+  tab.input("This tab's changed words");
+  const malformed = JSON.stringify({ version: 99, items: [] });
+  browser.values.set(DRAFT_KEY, malformed);
+  await tab.click("keep-draft");
+  assert.equal(tab.state.draftWarning, "warning.draftRead");
+  assert.equal(tab.state.draft, "This tab's changed words");
+  assert.equal(browser.values.get(DRAFT_KEY), malformed);
+  assert.equal(browser.writes.length, 0);
+  await tab.submit("This tab's changed words");
+  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["This tab's changed words"]);
+  assert.equal(browser.values.get(DRAFT_KEY), malformed);
+  assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
+});
+
+test("two already-open tabs cannot overwrite each other's first checkpoint", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const second = openTab(browser);
+  first.show("write");
+  second.show("write");
+  first.input("First tab's original words 中文");
+  second.input("Second tab's still-unsaved words 𝄞");
+  await Promise.all([first.click("keep-draft"), second.click("keep-draft")]);
+  assert.equal(saved(browser, DRAFT_KEY).length, 1);
+  assert.equal(saved(browser, DRAFT_KEY)[0].text, "First tab's original words 中文");
+  assert.equal(first.state.draftWarning, null);
+  assert.equal(second.state.draftWarning, "warning.draftChanged");
+  assert.equal(second.state.draft, "Second tab's still-unsaved words 𝄞");
+  assert.ok(visibleText(second.root.innerHTML).includes(second.t("warning.draftChanged")));
+  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
+  assert.equal(openTab(browser).state.draft, "First tab's original words 中文");
+  assertUnloadWarning(second, true);
+});
+
+test("stale checkpoint writes compare both original text and savedAt", async () => {
+  for (const changed of ["text", "savedAt"]) {
+    const browser = createBrowser();
+    const prior = storeCheckpoint(browser, "Shared checkpoint");
+    const first = openTab(browser, "2026-12-07T09:00:00Z");
+    const second = openTab(browser, "2026-12-07T09:00:00Z");
+    first.show("write");
+    second.show("write");
+    if (changed === "savedAt") {
+      first.input("Temporary other-tab change");
+      await first.click("keep-draft");
+      first.setTime("2026-12-07T09:01:00Z");
+    }
+    first.input(changed === "text" ? "Changed checkpoint" : prior.text);
+    await first.click("keep-draft");
+    const current = saved(browser, DRAFT_KEY)[0];
+    assert.notEqual(current[changed], prior[changed]);
+    const unchanged = changed === "text" ? "savedAt" : "text";
+    assert.equal(current[unchanged], prior[unchanged]);
+    const before = browser.values.get(DRAFT_KEY);
+    browser.writes.length = 0;
+    second.input("The stale tab's own words");
+    await second.click("keep-draft");
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    assert.equal(browser.writes.length, 0);
+    assert.equal(second.state.draft, "The stale tab's own words");
+    assert.equal(second.state.draftWarning, "warning.draftChanged");
+  }
+});
+
+test("queued checkpoints reread under the existing exclusive collection lock", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const second = openTab(browser);
+  first.show("write");
+  second.show("write");
+  first.input("Queued first checkpoint");
+  second.input("Queued stale checkpoint");
+  let release;
+  const hold = browser.locks.request(DRAFT_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
+  await Promise.resolve();
+  const request = browser.locks.request;
+  const requests = [];
+  browser.locks.request = (key, options, callback) => {
+    requests.push({ key, mode: options.mode });
+    return request(key, options, callback);
+  };
+  const savingFirst = first.click("keep-draft");
+  const savingSecond = second.click("keep-draft");
+  try {
+    assert.equal(first.state.saving, true);
+    assert.equal(second.state.saving, true);
+    assert.equal(browser.values.has(DRAFT_KEY), false);
+    assert.equal(browser.writes.length, 0);
+    assert.deepEqual(requests, [
+      { key: DRAFT_KEY, mode: "exclusive" },
+      { key: DRAFT_KEY, mode: "exclusive" },
+    ]);
+  } finally {
+    release();
+    await Promise.all([hold, savingFirst, savingSecond]);
+  }
+  assert.equal(saved(browser, DRAFT_KEY)[0].text, "Queued first checkpoint");
+  assert.equal(second.state.draft, "Queued stale checkpoint");
+  assert.equal(second.state.draftWarning, "warning.draftChanged");
+  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
+});
+
+test("a successful ordinary note saves its stone before clearing its prior checkpoint", async () => {
+  for (const text of ["Original checkpoint", "  Edited note 中文 𝄞\n "]) {
+    const browser = createBrowser();
+    storeCheckpoint(browser, "Original checkpoint");
+    const tab = openTab(browser);
+    tab.show("write");
+    tab.input(text);
+    await tab.submit(text);
+    const stones = saved(browser, STONES_KEY);
+    assert.equal(stones.length, 1);
+    assert.equal(stones[0].kind, "own");
+    assert.equal(stones[0].text, text);
+    assert.deepEqual(JSON.parse(browser.values.get(DRAFT_KEY)), { version: 1, items: [] });
+    assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY, DRAFT_KEY]);
+    assert.equal(tab.state.draft, "");
+    assert.equal(tab.state.draftCheckpoint, null);
+    assert.equal(tab.state.draftWarning, null);
+    assert.equal(browser.values.has(BOOKING_KEY), false);
+    assertUnloadWarning(tab, false);
+    const writes = browser.writes.length;
+    const restored = openTab(browser);
+    assert.equal(restored.state.draft, "");
+    assert.equal(restored.state.draftCheckpoint, null);
+    assert.equal(restored.state.stones.length, 1);
+    assert.equal(browser.writes.length, writes);
+  }
+});
+
+test("failed ordinary note saves leave both the words and checkpoint untouched", async () => {
+  for (const failure of ["write", "read", "lock"]) {
+    const browser = createBrowser();
+    const prior = storeCheckpoint(browser, "Previously kept words");
+    const before = browser.values.get(DRAFT_KEY);
+    const tab = openTab(browser);
+    const text = "  Unsaved note 中文\n ";
+    tab.show("write");
+    tab.input(text);
+    if (failure === "write") browser.failWrites = true;
+    if (failure === "read") browser.values.set(STONES_KEY, "not-json");
+    if (failure === "lock") tab.globals.navigator.locks = undefined;
+    await tab.submit(text);
+    assert.equal(tab.state.draft, text, failure);
+    assert.deepEqual({ ...tab.state.draftCheckpoint }, prior, failure);
+    assert.equal(browser.values.get(DRAFT_KEY), before, failure);
+    assert.equal(tab.state.stones.length, 0, failure);
+    assert.ok(tab.state.stonesWarning, failure);
+    assert.ok(browser.writes.every(({ key }) => key !== DRAFT_KEY), failure);
+    assert.equal(Boolean(tab.state.saving), false, failure);
+    assertUnloadWarning(tab, true);
+  }
+});
+
+test("ordinary note saves preserve a newer other-tab checkpoint by text and savedAt", async () => {
+  for (const changed of ["text", "savedAt"]) {
+    const browser = createBrowser();
+    const prior = storeCheckpoint(browser, "Original checkpoint");
+    const first = openTab(browser, "2026-12-07T09:00:00Z");
+    const second = openTab(browser, "2026-12-07T09:00:00Z");
+    first.show("write");
+    second.show("write");
+    first.input("First tab's finished note");
+    if (changed === "savedAt") {
+      second.input("Temporary other-tab change");
+      await second.click("keep-draft");
+      second.setTime("2026-12-07T09:01:00Z");
+    }
+    second.input(changed === "text" ? "Newer other-tab words 中文" : prior.text);
+    await second.click("keep-draft");
+    const newer = saved(browser, DRAFT_KEY)[0];
+    assert.notEqual(newer[changed], prior[changed]);
+    const before = browser.values.get(DRAFT_KEY);
+    browser.writes.length = 0;
+    await first.submit("First tab's finished note");
+    assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["First tab's finished note"]);
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
+    assert.equal(first.state.draft, "");
+    assert.equal(openTab(browser).state.draft, newer.text);
+  }
+});
+
+test("a queued note keeps its submission checkpoint snapshot despite another tab's storage event", async () => {
+  const browser = createBrowser();
+  storeCheckpoint(browser, "Original checkpoint");
+  const first = openTab(browser);
+  const second = openTab(browser);
+  first.show("write");
+  second.show("write");
+  first.input("Finished note waiting for its stone lock");
+  let release;
+  const hold = browser.locks.request(STONES_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
+  await Promise.resolve();
+  const writing = first.submit("Finished note waiting for its stone lock");
+  let newer;
+  try {
+    assert.equal(first.state.saving, true);
+    assertUnloadWarning(first, true);
+    second.input("A newer checkpoint kept while the note waited");
+    await second.click("keep-draft");
+    newer = browser.values.get(DRAFT_KEY);
+    first.fire("storage", { storageArea: browser.localStorage, key: DRAFT_KEY });
+    assert.equal(first.state.draft, "Finished note waiting for its stone lock");
+    assert.equal(browser.values.has(STONES_KEY), false);
+  } finally {
+    release();
+    await Promise.all([hold, writing]);
+  }
+  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["Finished note waiting for its stone lock"]);
+  assert.equal(browser.values.get(DRAFT_KEY), newer);
+  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY, STONES_KEY]);
+  assert.equal(first.state.draft, "");
+  assert.equal(openTab(browser).state.draft, "A newer checkpoint kept while the note waited");
+});
+
+test("checkpoint clear failures are partial success: the stone is saved and the checkpoint remains", async () => {
+  for (const failure of ["write", "lock"]) {
+    const browser = createBrowser();
+    const prior = storeCheckpoint(browser, "Retained checkpoint 中文");
+    const before = browser.values.get(DRAFT_KEY);
+    const tab = openTab(browser);
+    tab.show("write");
+    tab.input("The successfully saved note");
+    if (failure === "write") {
+      const write = browser.localStorage.setItem;
+      browser.localStorage.setItem = (key, value) => {
+        if (key === DRAFT_KEY) {
+          browser.writes.push({ key, value });
+          throw new Error("Checkpoint clear failed");
+        }
+        write(key, value);
+      };
+    } else {
+      const request = browser.locks.request;
+      browser.locks.request = (key, options, callback) => key === DRAFT_KEY
+        ? Promise.reject(new Error("Checkpoint clear lock rejected"))
+        : request(key, options, callback);
+    }
+    await tab.submit("The successfully saved note");
+    assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["The successfully saved note"]);
+    assert.equal(tab.state.stones.length, 1);
+    assert.equal(tab.state.draft, "");
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    assert.deepEqual({ ...tab.state.draftCheckpoint }, prior);
+    assert.equal(tab.state.draftWarning, "warning.draftClear");
+    assert.equal(Boolean(tab.state.saving), false);
+    assert.deepEqual(browser.writes.map(({ key }) => key), failure === "write" ? [STONES_KEY, DRAFT_KEY] : [STONES_KEY]);
+    tab.show("write");
+    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.draftClear")));
+    const restored = openTab(browser);
+    assert.equal(restored.state.draft, prior.text);
+    assert.equal(restored.state.stones.length, 1);
+    assert.deepEqual({ ...restored.state.draftCheckpoint }, prior);
+  }
+});
+
+test("an ordinary note without a prior checkpoint does not create draft storage", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  tab.show("write");
+  tab.input("A note, not a checkpoint");
+  await tab.submit("A note, not a checkpoint");
+  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["A note, not a checkpoint"]);
+  assert.equal(browser.values.has(DRAFT_KEY), false);
+  assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
+  assert.equal(tab.state.draftCheckpoint, null);
+  assert.equal(tab.state.draft, "");
+  assertUnloadWarning(tab, false);
+});
+
+test("beforeunload distinguishes exact stored checkpoint words from uncheckpointed changes", async () => {
+  const browser = createBrowser();
+  const tab = openTab(browser);
+  tab.show("write");
+  assertUnloadWarning(tab, false);
+  tab.input(" \t\n");
+  assertUnloadWarning(tab, false);
+  const text = " \tCheckpointed 中文 𝄞 e\u0301\n ";
+  tab.input(text);
+  assertUnloadWarning(tab, true);
+  assert.equal(browser.writes.length, 0);
+  await tab.click("keep-draft");
+  const before = browser.values.get(DRAFT_KEY);
+  const writes = browser.writes.length;
+  assertUnloadWarning(tab, false);
+  tab.input(` ${text}`);
+  assertUnloadWarning(tab, true);
+  tab.input(text);
+  assertUnloadWarning(tab, false);
+  tab.input("");
+  assertUnloadWarning(tab, true);
+  tab.input(text);
+  assertUnloadWarning(tab, false);
+  assert.equal(browser.values.get(DRAFT_KEY), before);
+  browser.values.delete(DRAFT_KEY);
+  assertUnloadWarning(tab, true);
+  assert.equal(browser.values.has(DRAFT_KEY), false);
+  assert.equal(browser.writes.length, writes);
+});
+
+test("beforeunload warns for unavailable or corrupt checkpoints without trying to repair storage", () => {
+  for (const failure of ["lock", "corrupt", "read"]) {
+    const browser = createBrowser();
+    storeCheckpoint(browser, "Exactly checkpointed words");
+    const tab = openTab(browser);
+    assertUnloadWarning(tab, false);
+    if (failure === "lock") tab.globals.navigator.locks = undefined;
+    if (failure === "corrupt") browser.values.set(DRAFT_KEY, "not-json");
+    if (failure === "read") {
+      const read = browser.localStorage.getItem;
+      browser.localStorage.getItem = (key) => {
+        if (key === DRAFT_KEY) throw new Error("Checkpoint read unavailable");
+        return read(key);
+      };
+    }
+    const before = [...browser.values];
+    assert.equal(tab.state.draft, "Exactly checkpointed words");
+    assertUnloadWarning(tab, failure !== "lock");
+    assert.deepEqual([...browser.values], before);
+    assert.equal(browser.writes.length, 0);
+  }
+});
+
+test("a newer other-tab checkpoint makes the older tab warn beforeunload even without a storage event", async () => {
+  for (const changed of ["text", "savedAt"]) {
+    const browser = createBrowser();
+    const prior = storeCheckpoint(browser, "Original shared words");
+    const older = openTab(browser, "2026-12-07T09:00:00Z");
+    const newer = openTab(browser, "2026-12-07T09:00:00Z");
+    older.show("write");
+    newer.show("write");
+    assertUnloadWarning(older, false);
+    if (changed === "savedAt") {
+      newer.input("Temporary other-tab change");
+      await newer.click("keep-draft");
+      newer.setTime("2026-12-07T09:01:00Z");
+    }
+    newer.input(changed === "text" ? "Newer checkpoint words" : prior.text);
+    await newer.click("keep-draft");
+    assert.notEqual(saved(browser, DRAFT_KEY)[0][changed], prior[changed]);
+    const before = browser.values.get(DRAFT_KEY);
+    const writes = browser.writes.length;
+    assert.equal(older.state.draft, prior.text);
+    assertUnloadWarning(older, true);
+    assertUnloadWarning(newer, false);
+    older.fire("storage", { storageArea: browser.localStorage, key: DRAFT_KEY });
+    assert.equal(older.state.draft, prior.text);
+    assertUnloadWarning(older, true);
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    assert.equal(browser.writes.length, writes);
+  }
+});
+
+test("beforeunload warns while checkpoint and ordinary-note saves are waiting for a lock", async () => {
+  for (const action of ["keep-draft", "submit"]) {
+    const browser = createBrowser();
+    storeCheckpoint(browser, "Exactly checkpointed words");
+    const tab = openTab(browser);
+    tab.show("write");
+    assertUnloadWarning(tab, false);
+    const text = action === "submit" ? tab.state.draft : "Updated checkpoint words";
+    tab.input(text);
+    let release;
+    const key = action === "submit" ? STONES_KEY : DRAFT_KEY;
+    const hold = browser.locks.request(key, {}, () => new Promise((resolve) => { release = resolve; }));
+    await Promise.resolve();
+    const saving = action === "submit" ? tab.submit(text) : tab.click(action);
+    try {
+      assert.equal(tab.state.saving, true);
+      assert.equal(browser.writes.length, 0);
+      assertUnloadWarning(tab, true);
+    } finally {
+      release();
+      await Promise.all([hold, saving]);
+    }
+    assert.equal(Boolean(tab.state.saving), false);
+    assertUnloadWarning(tab, false);
+  }
+});
+
+test("both locales render checkpoint controls, success status and draft warnings without untranslated keys", async () => {
+  const labels = {};
+  const notices = {};
+  const untranslated = /\b(?:write|draft|notice|warning)\.[A-Za-z][\w.]*|\{(?:savedAt|time)\}/;
+  for (const locale of ["en", "sv"]) {
+    const browser = createBrowser();
+    browser.values.set("acta-diurna.locale.v1", locale);
+    const tab = openTab(browser);
+    tab.show("write");
+    const control = tab.root.innerHTML.match(/<button\b[^>]*data-action="keep-draft"[^>]*>([\s\S]*?)<\/button>/);
+    assert.ok(control, locale);
+    assert.match(control[0], /type="button"/, locale);
+    labels[locale] = visibleText(control[1]);
+    assert.ok(labels[locale], locale);
+    assert.doesNotMatch(labels[locale], untranslated, locale);
+    tab.input("Original words 中文");
+    await tab.click("keep-draft");
+    notices[locale] = tab.status.textContent;
+    assert.equal(typeof notices[locale], "string", locale);
+    assert.ok(notices[locale].trim(), locale);
+    assert.doesNotMatch(notices[locale], untranslated, locale);
+    assert.doesNotMatch(tab.root.innerHTML, untranslated, locale);
+    assert.equal(saved(browser, DRAFT_KEY)[0].text, "Original words 中文");
+
+    const before = browser.values.get(DRAFT_KEY);
+    for (const key of ["warning.draftRead", "warning.draftSave", "warning.draftLock", "warning.draftChanged", "warning.draftClear"]) {
+      assert.equal(typeof tab.messages[locale][key], "string", `${locale}:${key}`);
+      assert.ok(tab.messages[locale][key].trim(), `${locale}:${key}`);
+      assert.notEqual(tab.t(key), key, `${locale}:${key}`);
+      tab.state.draftWarning = key;
+      tab.render();
+      assert.ok(visibleText(tab.root.innerHTML).includes(tab.t(key)), `${locale}:${key}`);
+      assert.doesNotMatch(tab.root.innerHTML, untranslated, `${locale}:${key}`);
+    }
+    assert.equal(browser.values.get(DRAFT_KEY), before);
+    assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
+  }
+  assert.match(labels.en, /Keep draft for later/);
+  assert.notEqual(labels.en, labels.sv);
+  assert.notEqual(notices.en, notices.sv);
 });

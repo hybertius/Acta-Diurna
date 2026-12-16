@@ -47,7 +47,14 @@ From the repository root, run `python -m http.server 8000` and open
 and JavaScript and does not require a build step. Bookings, preferences and
 private stones are saved in separate keys in that browser's `localStorage`.
 Clearing browser data removes them; the private pile offers a text export.
-An unsaved draft survives navigation within the open app, not a page reload.
+Uncheckpointed writing survives navigation within the open app, not a page reload.
+Use **Keep draft for later** to save a checkpoint separately in
+`acta-diurna.draft.v1`; opening the app restores those words. Later edits are not
+kept automatically, and keeping a checkpoint adds nothing to the private pile.
+Saving the stone clears its unchanged checkpoint; a newer checkpoint from another
+tab is left alone. Failed checkpoint saves retain the current words and report a
+warning. Checkpoints stay in this browser, not across devices, and clearing browser
+data removes them too.
 Available times and activities are sample data. Local storage is not a promise
 that the application itself can be reloaded offline.
 
