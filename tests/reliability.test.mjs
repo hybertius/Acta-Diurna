@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 
 const BOOKING_KEY = "training-planner.scheduled-activities.v1";
@@ -2165,4 +2169,79 @@ test("leaving while a file is read keeps the chosen route and does not restore a
   assert.equal(tab.state.backupReading, false);
   assert.equal(tab.state.writingImport.backup.stones.length, 1);
   assert.equal(browser.writes.length, 0);
+});
+
+test("the static package contains only application files and resolves under a project subpath", (t) => {
+  const temporary = mkdtempSync(join(tmpdir(), "acta-static-"));
+  t.after(() => rmSync(temporary, { recursive: true }));
+  const output = join(temporary, "site");
+  const script = fileURLToPath(new URL("../tools/prepare-static.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [script, output], { cwd: temporary, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const expected = [
+    ".nojekyll", "index.html",
+    "scripts/app.js", "scripts/domain.js", "scripts/locale.js", "scripts/weekly-summary.js",
+    "styles/tokens.css", "styles/base.css", "styles/components.css", "styles/screens.css",
+    "assets/1.png", "assets/2.png", "assets/empty-state-sloth.png",
+    "assets/activity-confirmed.svg", "assets/activity-home.svg", "assets/activity-option.svg",
+    "assets/activity-time.svg", "assets/selection-activity.svg", "assets/selection-time.svg",
+  ];
+  const actual = readdirSync(output, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? readdirSync(join(output, entry.name)).map((name) => `${entry.name}/${name}`) : entry.name);
+  assert.deepEqual(actual.sort(), expected.sort());
+  const html = readFileSync(join(output, "index.html"), "utf8");
+  assert.equal(html, readFileSync(new URL("../src/index.html", import.meta.url), "utf8"));
+  assert.match(html, /<noscript>[\s\S]*needs JavaScript[\s\S]*lang="sv"[\s\S]*<\/noscript>/);
+  for (const [, reference] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    assert.ok(actual.includes(reference), reference);
+    assert.equal(new URL(reference, "https://example.invalid/Acta-Diurna/").pathname, `/Acta-Diurna/${reference}`);
+  }
+  for (const name of ["app.js", "domain.js", "locale.js", "weekly-summary.js"]) {
+    const packaged = readFileSync(join(output, "scripts", name), "utf8");
+    assert.equal(packaged, source(name).replaceAll("../assets/", "assets/"));
+    for (const [, reference] of packaged.matchAll(/"(assets\/[^"]+)"/g)) {
+      assert.ok(actual.includes(reference), reference);
+      assert.equal(new URL(reference, "https://example.invalid/Acta-Diurna/").pathname, `/Acta-Diurna/${reference}`);
+    }
+  }
+  for (const name of expected.filter((name) => name.startsWith("assets/"))) {
+    assert.deepEqual(readFileSync(join(output, name)), readFileSync(new URL(`../${name}`, import.meta.url)));
+  }
+});
+
+test("static preparation refuses an existing destination without altering its contents", (t) => {
+  const temporary = mkdtempSync(join(tmpdir(), "acta-static-existing-"));
+  t.after(() => rmSync(temporary, { recursive: true }));
+  const output = join(temporary, "site");
+  mkdirSync(output);
+  writeFileSync(join(output, "keep.txt"), "Existing local files stay intact.");
+  const script = fileURLToPath(new URL("../tools/prepare-static.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [script, output], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /EEXIST/);
+  assert.deepEqual(readdirSync(output), ["keep.txt"]);
+  assert.equal(readFileSync(join(output, "keep.txt"), "utf8"), "Existing local files stay intact.");
+});
+
+test("Pages publication is manual, master-only and uploads only the tested static package", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/publish-static.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\npermissions:/m);
+  assert.match(workflow, /^    if: \$\{\{ github\.ref == 'refs\/heads\/master' \}\}$/m);
+  assert.match(workflow, /^  cancel-in-progress: false$/m);
+  assert.match(workflow, /^          node-version: '24'$/m);
+  assert.match(workflow, /^          persist-credentials: false$/m);
+  assert.match(workflow, /^          package-manager-cache: false$/m);
+  assert.match(workflow, /^          path: dist$/m);
+  assert.equal((workflow.match(/^\s+path:/gm) ?? []).length, 1);
+  const prepare = workflow.split("\n  deploy:\n")[0];
+  assert.doesNotMatch(prepare, /pages: write|id-token: write/);
+  assert.match(workflow, /^    needs: prepare$/m);
+  assert.match(workflow, /^      pages: write$/m);
+  assert.match(workflow, /^      id-token: write$/m);
+  assert.match(workflow, /^      name: github-pages$/m);
+  assert.ok(workflow.indexOf("run: node --test tests/reliability.test.mjs") < workflow.indexOf("run: node tools/prepare-static.mjs"));
+  assert.ok(workflow.indexOf("run: node tools/prepare-static.mjs") < workflow.indexOf("uses: actions/upload-pages-artifact@"));
+  const actions = [...workflow.matchAll(/^\s+uses: (\S+)$/gm)].map((match) => match[1]);
+  assert.equal(actions.length, 5);
+  assert.ok(actions.every((action) => /^actions\/[a-z-]+@[a-f0-9]{40}$/.test(action)));
 });

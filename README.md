@@ -58,6 +58,73 @@ data removes them too.
 Available times and activities are sample data. Local storage is not a promise
 that the application itself can be reloaded offline.
 
+## Prepare a shareable static package
+
+2026-12-16: a local preparation step for the first GitHub Pages marker; no
+hosting configuration, upload or deployment is performed by this command.
+
+Run `node tools/prepare-static.mjs` to create `dist/` with a root `index.html`,
+modules, styles and an explicit list of the app's images. The copied modules'
+image paths are adjusted for the root entry; the source remains unchanged.
+Only these application files and an empty `.nojekyll` marker are included:
+no docs, debriefs, local tooling, credentials or browser writing.
+
+The destination must not already exist, so preparation cannot overwrite an
+existing folder or carry stale files into the package. For another preparation,
+create the ignored `build/` folder if needed and pass a fresh path below it,
+for example `node tools/prepare-static.mjs build/static-next`. Keep generated
+output out of commits.
+
+Preview the default package with
+`python -m http.server 8770 --bind 127.0.0.1 --directory dist`, then open
+`http://127.0.0.1:8770/`. A changed host or port is a different storage origin;
+bring existing writing deliberately through a backup rather than expecting it
+to appear. Same-origin tabs share saved stones, plans and the kept checkpoint,
+not their unfinished writing or route.
+
+Before deployment, walk through arrival and excerpt browsing, optional writing,
+checkpoint and reload, backup preview and separate restoration, English/Swedish,
+the existing sample-planning flow, source links and storage boundaries. Check
+both the root entry and a project-style subpath, plus narrow-screen layout and
+a fresh page with JavaScript disabled. The latter displays an explanatory
+message instead of an empty screen. Custom activities, planner exports and a
+new Cairns connection remain later work.
+
+Local acceptance, 2026-12-16: all 98 automated tests pass. Browser checks covered
+excerpt cycling and saving, literal multilingual writing, checkpoints and reload,
+language switching, shared saved writing with independent unfinished edits,
+text/JSON download payloads, separate restoration, duplicate imports and invalid
+or conflicting files. The existing booking flow, Back, language switching during
+review, removal cancellation and confirmation passed without disturbing writing.
+Root and project-subpath loading passed; all five source/path links returned 200.
+There was no horizontal overflow in 42 embedded-viewport checks at 320, 375 and
+1280 pixels in both locales, including populated piles. The fallback was checked
+in a fresh sandboxed frame with script execution disabled, not by changing an
+extension's settings. Test writing stayed on separate local origins; existing
+visitor writing was left untouched. No hosting configuration or deployment was
+performed.
+
+## Manual GitHub Pages deployment
+
+2026-12-16: [the workflow](.github/workflows/publish-static.yml) is prepared
+locally. It runs only through **Run workflow** on `master`, checks the tests,
+prepares the app-only package, and uploads only `dist/`. It does not run on
+pushes or pull requests. Official actions are pinned to full commit revisions;
+the preparation job has read-only permissions, while the deployment job alone
+gets Pages and identity-token write permissions.
+
+After the preparation changes are committed and pushed, choose **Settings →
+Pages → Build and deployment → Source → GitHub Actions** in the repository.
+Skip the suggested templates; do not publish the repository root or docs folder.
+When deployment is agreed, open **Actions → Publish static site → Run workflow**
+and select `master`. Selecting GitHub Actions as the source or pushing these
+files does not itself trigger this workflow.
+
+A local guard test checks the manual trigger, branch restriction, artifact path,
+action pins and permission separation; the full suite now has 99 cases. The
+workflow has not yet run on GitHub, and this preparation does not configure the
+remote repository or publish the site.
+
 ## Recoverable writing backups
 
 In **My pile**, use **Download writing backup** for a versioned UTF-8 JSON file
