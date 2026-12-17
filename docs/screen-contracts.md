@@ -141,3 +141,11 @@ Two storage keys sit beside the Persistence section above:
 `acta-diurna.draft.v1` for an explicitly kept checkpoint (same locked
 read-modify-write pattern) and `acta-diurna.locale.v1` for the chosen
 interface language (last-write-wins).
+
+## Follow-up — 2026-12-17
+
+A draft contract for the campfire — the meeting place the flow sketch keeps
+returning to — now lives in [campfire-draft.md](./campfire-draft.md). It is a
+draft, not implemented: the room's name stays open, the act is settled as
+"Leave a log", the three questions above the box are suggestions only, and the
+visibility window is a knob with a one-week default.
