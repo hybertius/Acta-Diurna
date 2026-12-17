@@ -198,5 +198,12 @@ training-planner scaffold. The campfire contract — drafted and implemented on
 [campfire-draft.md](docs/campfire-draft.md), and forwarded visitor words are
 kept in [user-feedback.md](docs/user-feedback.md).
 
+2026-12-17: a second dated snapshot,
+[Acta Diurna — state of the app, 2026-12-17](docs/state-2026-12-17.md), sits
+beside the first and records what changed since: publication, the fire, the
+gallery path and the narrow-screen type floor. The reasons behind the marked
+routes between the archive, the wiki, the gallery and this app are kept in
+[reader-routes.md](docs/reader-routes.md).
+
 Milestone 1 intentionally excludes reminders, real calendar integration,
 accounts, analytics, and machine-learning recommendations.
