@@ -1,9 +1,9 @@
 # The Campfire — draft contract
 
 *Draft, 2026-12-17. Not implemented, not promised. Written from Sloth's flow
-sketch and the day's decisions; the room's name stays open until Sloth names
-it, and "the campfire" is a working term here. The act is settled:
-**Leave a log**.*
+sketch and the day's decisions. The room is named as of 2026-12-17:
+**Tender Campfire**, with the tagline *Thing by fire* — name and tagline, the
+same method the Cairns uses. The act is settled: **Leave a log**.*
 
 ## Purpose
 
@@ -18,7 +18,8 @@ it, and "the campfire" is a working term here. The act is settled:
 
 ## Entry
 
-- A new hash route beside `#paths`; its name is open with the room's name.
+- A new hash route beside `#paths`; the working form is `#fire`, with the
+  full name carried by the page heading.
 - Reachable from navigation without passing through writing or planning.
   Reading alone, or resting alone, can complete a visit.
 
@@ -53,6 +54,10 @@ it, and "the campfire" is a working term here. The act is settled:
   reliability tests and the visits inform it. Tests pin behaviour at the chosen
   value, not the value forever.
 - Manual clearing is available at any time, above.
+- As drafted the fire is local: a log hangs in the browser that left it,
+  because storage is `localStorage` and nothing is sent anywhere. A fire
+  shared between visitors would need storage off the device, which static
+  Pages does not provide; that fork is filed under Open, not planned.
 
 ## Storage shape
 
@@ -83,7 +88,12 @@ it, and "the campfire" is a working term here. The act is settled:
 
 ## Open
 
-- The room's name, and the route's name with it.
+- The route's exact form; `#fire` is the working proposal.
+- Whether the fire is ever shared between visitors — the draft as written is
+  local-only; sharing needs a backend decision (a comment board, an endpoint,
+  or keeper-seeded logs), filed, not planned.
+- Whether the welcome states plainly that tenders of any kind — human or AI —
+  are equally welcome; Sloth's stated want, 2026-12-17, awaiting his word.
 - Whether tenders ever carry a kind (AI or human) — another matter, not now.
 - Whether fire logs ever travel inside the writing backup — a v2 thought,
   filed, not planned.
