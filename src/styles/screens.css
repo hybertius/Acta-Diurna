@@ -237,6 +237,18 @@ h2 {
 .confirmation-screen__note { text-align: left; }
 .storage-warning { margin: 16px 0 0; line-height: 1.6; font-size: 13px; }
 
+.fire-tagline { margin: 10px 0 0; font: italic 18px/1.5 var(--font-reading); color: var(--colour-text-muted); }
+.fire-welcome { max-width: 58ch; margin: 18px 0 0; font-size: 14px; color: var(--colour-text-muted); }
+.fire-suggestions { margin-top: 28px; padding: 18px 20px; border: 1px dashed var(--colour-border-default); border-radius: 12px; }
+.fire-suggestions p:not(.eyebrow) { margin: 10px 0 0; font-size: 14px; color: var(--colour-text-muted); }
+.fire-logs { margin-top: 36px; border-top: 1px solid var(--colour-border-default); }
+.fire-logs__heading { margin: 0; padding-top: 24px; font: 24px/1.3 var(--font-reading); }
+.fire-log { padding: 20px 0; border-bottom: 1px solid var(--colour-border-default); }
+.fire-log__text { max-width: 64ch; margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 17px/1.65 var(--font-reading); }
+.fire-removal { padding: 18px 20px; margin-top: 16px; border-radius: 8px; background: var(--colour-surface-muted); }
+.fire-removal p { margin: 0; font-size: 14px; }
+.fire-removal .form-actions { margin-top: 12px; }
+
 @media (max-width: 850px) {
   .app { padding-inline: 32px; }
   .screen-header { flex-wrap: wrap; justify-content: center; padding: 24px 0 16px; gap: 18px; }
@@ -258,10 +270,10 @@ h2 {
   .brand { font-size: 25px; }
   .header-controls { width: 100%; justify-items: start; }
   .top-navigation { width: 100%; gap: 4px; justify-content: space-between; }
-  .top-navigation button { padding-inline: 12px; font-size: 13px; }
+  .top-navigation button { padding-inline: 12px; font-size: 14px; }
   .day-introduction { grid-template-columns: 1fr 118px; gap: 12px; padding: 32px 0; align-items: start; }
   .day-introduction h2 { font-size: 40px; letter-spacing: -1.3px; }
-  .day-introduction .eyebrow { font-size: 10px; letter-spacing: .8px; }
+  .day-introduction .eyebrow { font-size: 11px; letter-spacing: .8px; }
   .day-introduction .intro-copy { font-size: 14px; margin: 18px 0 10px; }
   .day-landscape { margin-top: 26px; }
   .day-landscape img { height: 195px; border-radius: 70px 70px 10px 10px; }
@@ -273,7 +285,7 @@ h2 {
   .day-aside { grid-template-columns: 1fr; gap: 0; }
   .day-plan { border-right: 0; border-bottom: 1px solid var(--colour-border-default); padding: 4px 0 22px; }
   .pile-invitation { padding-top: 24px; }
-  .page-footer { margin-top: 36px; font-size: 10px; }
+  .page-footer { margin-top: 36px; font-size: 12px; }
   .reading-screen { padding-top: 36px; }
   h2 { font-size: 36px; letter-spacing: -1px; }
   .page-title-row { flex-direction: column; align-items: flex-start; gap: 18px; }

@@ -193,7 +193,10 @@ the 2026-12-16 checkpoint and backup work, see
 [Acta Diurna — state of the app, 2026-12-16](docs/state-2026-12-16.md). The
 earlier concept and navigation notes remain beside it; assignment criteria,
 screen contracts and Figma decisions also retain the history of the
-training-planner scaffold.
+training-planner scaffold. The campfire contract — drafted and implemented on
+2026-12-17 as the `#fire` route — lives in
+[campfire-draft.md](docs/campfire-draft.md), and forwarded visitor words are
+kept in [user-feedback.md](docs/user-feedback.md).
 
 Milestone 1 intentionally excludes reminders, real calendar integration,
 accounts, analytics, and machine-learning recommendations.

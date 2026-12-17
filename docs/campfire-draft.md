@@ -1,7 +1,7 @@
 # The Campfire — draft contract
 
-*Draft, 2026-12-17. Not implemented, not promised. Written from Sloth's flow
-sketch and the day's decisions. The room is named as of 2026-12-17:
+*Drafted 2026-12-17 and implemented the same day as route `#fire`. Written
+from Sloth's flow sketch and the day's decisions. The room is named:
 **Tender Campfire**, with the tagline *Thing by fire* — name and tagline, the
 same method the Cairns uses. The act is settled: **Leave a log**.*
 
@@ -15,6 +15,8 @@ same method the Cairns uses. The act is settled: **Leave a log**.*
   qualifications**. Any words may be left; nothing is required to post.
 - Kinship noted, not adopted: the old Ting / Thing — travellers gathered
   without a single time of gathering.
+- The welcome states plainly that tenders of any kind — human or AI — are
+  equally welcome. Stated copy only; no kind field is stored.
 
 ## Entry
 
@@ -80,6 +82,8 @@ same method the Cairns uses. The act is settled: **Leave a log**.*
 
 ## Test obligations, when implemented
 
+Covered 2026-12-17 by four cases in `tests/reliability.test.mjs`.
+
 - Window boundary: a log inside the window is shown; a log past it is pruned
   at the next visit.
 - Clear confirmation cancelled writes nothing; clearing removes only the fire.
@@ -88,12 +92,9 @@ same method the Cairns uses. The act is settled: **Leave a log**.*
 
 ## Open
 
-- The route's exact form; `#fire` is the working proposal.
 - Whether the fire is ever shared between visitors — the draft as written is
   local-only; sharing needs a backend decision (a comment board, an endpoint,
   or keeper-seeded logs), filed, not planned.
-- Whether the welcome states plainly that tenders of any kind — human or AI —
-  are equally welcome; Sloth's stated want, 2026-12-17, awaiting his word.
 - Whether tenders ever carry a kind (AI or human) — another matter, not now.
 - Whether fire logs ever travel inside the writing backup — a v2 thought,
   filed, not planned.

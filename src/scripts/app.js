@@ -7,6 +7,8 @@ const PREFERENCES_STORAGE_KEY = "training-planner.user-preferences.v1";
 const STONES_STORAGE_KEY = "acta-diurna.stones.v1";
 const LOCALE_STORAGE_KEY = "acta-diurna.locale.v1";
 const DRAFT_STORAGE_KEY = "acta-diurna.draft.v1";
+const FIRE_STORAGE_KEY = "acta-diurna.fire.v1";
+const FIRE_WINDOW_DAYS = 7;
 const landings = [
   {
     id: "size",
@@ -30,7 +32,7 @@ const landings = [
     url: "https://hybertius.github.io/lore-cairns/archive/Visitor%20Note%20From%20The%20Keeper%20of%20the%20Concession%20Stand%20%E2%80%94%20Tera.html",
   },
 ];
-const mainScreens = ["home", "pile", "write", "paths", "planner"];
+const mainScreens = ["home", "pile", "write", "paths", "planner", "fire"];
 const planningScreens = ["times", "activities", "confirmation"];
 const appRoot = document.querySelector("#app");
 const statusRegion = document.querySelector("#app-status");
@@ -39,10 +41,12 @@ let startupPreferencesWarning = null;
 let startupStonesWarning = null;
 let startupLocaleWarning = null;
 let startupDraftWarning = null;
+let startupFireWarning = null;
 let initialDraftCheckpoint = null;
 let stonesReadable = true;
 let bookingsReadable = true;
 let draftReadable = true;
+let fireReadable = true;
 
 if (
   !domain ||
@@ -68,6 +72,10 @@ const state = {
   preferencesWarning: startupPreferencesWarning,
   stones: loadStones(),
   stonesWarning: startupStonesWarning,
+  fireLogs: loadFireLogs(),
+  fireWarning: startupFireWarning,
+  fireDraft: "",
+  clearingFire: false,
   landingIndex: 0,
   draftCheckpoint: loadDraftCheckpoint(),
   draft: initialDraftCheckpoint?.text ?? "",
@@ -131,10 +139,12 @@ function readStoredItems(key, validateItem, identity) {
   return saved.items;
 }
 
-async function updateStoredItems(key, validateItem, identity, update) {
-  state.saving = true;
-  appRoot.inert = true;
-  appRoot.setAttribute("aria-busy", "true");
+async function updateStoredItems(key, validateItem, identity, update, { quiet = false } = {}) {
+  if (!quiet) {
+    state.saving = true;
+    appRoot.inert = true;
+    appRoot.setAttribute("aria-busy", "true");
+  }
   let lockEntered = false;
   try {
     if (!navigator.locks) throw new Error("storage-lock-unavailable");
@@ -157,9 +167,12 @@ async function updateStoredItems(key, validateItem, identity, update) {
     if (!lockEntered) throw new Error("storage-lock-unavailable");
     throw error;
   } finally {
-    state.saving = false;
-    appRoot.inert = false;
-    appRoot.removeAttribute("aria-busy");
+    // A quiet prune must not clear a flag an ordinary save still holds.
+    if (!quiet) {
+      state.saving = false;
+      appRoot.inert = false;
+      appRoot.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -413,6 +426,75 @@ function renderStonesWarning() {
   return `<div data-stones-warning>${state.stonesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.stonesWarning))}</p>` : ""}</div>`;
 }
 
+function isValidFireLog(log) {
+  return log !== null && typeof log.id === "string" && log.id.length > 0 &&
+    typeof log.text === "string" && log.text.trim().length > 0 && log.text.length <= 4000 &&
+    typeof log.createdAt === "string" && Number.isFinite(Date.parse(log.createdAt));
+}
+
+function isWarmFireLog(log, now = Date.now()) {
+  return now - Date.parse(log.createdAt) < FIRE_WINDOW_DAYS * 86400000;
+}
+
+function loadFireLogs() {
+  try {
+    return readStoredItems(FIRE_STORAGE_KEY, isValidFireLog, "id").filter((log) => isWarmFireLog(log));
+  } catch (error) {
+    console.error("Unable to read the fire logs.", error);
+    fireReadable = false;
+    startupFireWarning = "warning.fireRead";
+    return [];
+  }
+}
+
+async function pruneCooledFireLogs() {
+  try {
+    await updateStoredItems(FIRE_STORAGE_KEY, isValidFireLog, "id", (items) => {
+      const warm = items.filter((log) => isWarmFireLog(log));
+      return warm.length === items.length ? items : warm;
+    }, { quiet: true });
+    fireReadable = true;
+  } catch (error) {
+    console.error("Unable to prune cooled fire logs.", error);
+  }
+}
+
+async function saveFireLog(text) {
+  try {
+    state.fireLogs = await updateStoredItems(FIRE_STORAGE_KEY, isValidFireLog, "id", (items) => [{
+      id: crypto.randomUUID(), text, createdAt: new Date().toISOString(),
+    }, ...items]);
+    fireReadable = true;
+    state.fireWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to leave a fire log.", error);
+    state.fireWarning = error.message === "storage-lock-unavailable"
+      ? "warning.fireLock"
+      : "warning.fireSave";
+    return false;
+  }
+}
+
+async function clearFireLogs() {
+  try {
+    state.fireLogs = await updateStoredItems(FIRE_STORAGE_KEY, isValidFireLog, "id", () => []);
+    fireReadable = true;
+    state.fireWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to clear the fire.", error);
+    state.fireWarning = error.message === "storage-lock-unavailable"
+      ? "warning.fireLock"
+      : "warning.fireSave";
+    return false;
+  }
+}
+
+function renderFireWarning() {
+  return `<div data-fire-warning>${state.fireWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.fireWarning))}</p>` : ""}</div>`;
+}
+
 function renderCairnMark() {
   return `<svg class="cairn-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
     <path d="M7 35c2-5 29-6 34 0 5 7-34 9-34 0Z" fill="currentColor" opacity=".9"/>
@@ -609,6 +691,16 @@ function refreshStoredState() {
     state.removingBooking = null;
     state.storageWarning = "warning.planRead";
   }
+  try {
+    state.fireLogs = readStoredItems(FIRE_STORAGE_KEY, isValidFireLog, "id").filter((log) => isWarmFireLog(log));
+    if (!fireReadable && state.fireWarning === "warning.fireRead") state.fireWarning = null;
+    fireReadable = true;
+  } catch (error) {
+    console.error("Unable to refresh fire logs.", error);
+    fireReadable = false;
+    state.clearingFire = null;
+    state.fireWarning = "warning.fireRead";
+  }
 }
 
 function getTimeContext() {
@@ -617,9 +709,9 @@ function getTimeContext() {
 
 function refreshVisibleState() {
   if (state.saving || document.visibilityState !== "visible") return;
-  const previous = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning]);
+  const previous = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning, state.fireLogs, state.fireWarning]);
   refreshStoredState();
-  const current = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning]);
+  const current = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning, state.fireLogs, state.fireWarning]);
   if (previous === current && renderedTimeContext === getTimeContext()) return;
   if (state.screen === "write") {
     const warning = appRoot.querySelector("[data-stones-warning]");
@@ -670,7 +762,7 @@ function getUpcomingActivity() {
 
 function renderHeader() {
   const current = planningScreens.includes(state.screen) ? "planner" : state.screen === "write" ? "pile" : state.screen;
-  const links = ["home", "pile", "planner", "paths"];
+  const links = ["home", "pile", "planner", "paths", "fire"];
   const back = { times: "planner", activities: "times", confirmation: "activities" }[state.screen];
   return `
     <header class="screen-header">
@@ -895,6 +987,43 @@ function renderPathsScreen() {
     ${renderFooter()}
   `;
   appRoot.dataset.screen = "paths";
+}
+
+function renderFireScreen() {
+  appRoot.innerHTML = `
+    ${renderHeader()}
+    <section class="reading-screen fire-screen" aria-labelledby="fire-heading">
+      <p class="eyebrow">${escapeHtml(t("fire.eyebrow"))}</p>
+      <h2 id="fire-heading" tabindex="-1">${escapeHtml(t("fire.title"))}</h2>
+      <p class="fire-tagline">${escapeHtml(t("fire.tagline"))}</p>
+      <p class="intro-copy">${escapeHtml(t("fire.intro"))}</p>
+      <p class="fire-welcome">${escapeHtml(t("fire.welcome"))}</p>
+      ${renderFireWarning()}
+      <div class="fire-suggestions">
+        <p class="eyebrow">${escapeHtml(t("fire.suggestionEyebrow"))}</p>
+        <p>${escapeHtml(t("fire.suggestion1"))}</p>
+        <p>${escapeHtml(t("fire.suggestion2"))}</p>
+        <p>${escapeHtml(t("fire.suggestion3"))}</p>
+      </div>
+      <form id="fire-log-form" class="stone-form">
+        <label for="fire-log-text">${escapeHtml(t("fire.label"))}</label>
+        <textarea id="fire-log-text" name="text" maxlength="4000" rows="5" aria-describedby="fire-log-help" placeholder="${escapeHtml(t("fire.placeholder"))}">${escapeHtml(state.fireDraft)}</textarea>
+        <p id="fire-log-help">${escapeHtml(t("fire.help"))}</p>
+        <div class="form-actions"><button class="solid-action" type="submit" id="fire-log-submit" ${!state.fireDraft.trim() || !fireReadable ? "disabled" : ""}>${escapeHtml(t("fire.save"))}</button></div>
+      </form>
+      <div class="fire-logs">
+        <h3 class="fire-logs__heading">${escapeHtml(t("fire.logsHeading"))}</h3>
+        ${state.fireLogs.length ? state.fireLogs.map((log) => `<article class="fire-log">
+            <p class="eyebrow"><span class="stone-date">${escapeHtml(formatDate(new Date(log.createdAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }))}</span></p>
+            <p class="fire-log__text">${escapeHtml(log.text)}</p>
+          </article>`).join("") : `<div class="pile-empty"><h3>${escapeHtml(t("fire.emptyTitle"))}</h3><p>${escapeHtml(t("fire.emptyBody"))}</p></div>`}
+      </div>
+      ${state.clearingFire && state.fireLogs.length ? `<div class="fire-removal" role="group" aria-label="${escapeHtml(t("fire.clearQuestion"))}"><p>${escapeHtml(t("fire.clearPrompt"))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-fire-clear">${escapeHtml(t("fire.keepLog"))}</button><button class="text-action" type="button" data-action="confirm-fire-clear">${escapeHtml(t("fire.confirmClear"))}</button></div></div>` : `<div class="privacy-note"><p>${escapeHtml(t("fire.storageNote"))}</p>${state.fireLogs.length ? `<button class="quiet-action" type="button" data-action="clear-fire">${escapeHtml(t("fire.clear"))}</button>` : ""}</div>`}
+      <p class="prototype-note">${escapeHtml(t("fire.windowNote", { days: FIRE_WINDOW_DAYS }))}</p>
+    </section>
+    ${renderFooter()}
+  `;
+  appRoot.dataset.screen = "fire";
 }
 
 function renderSavedBooking(booking) {
@@ -1393,6 +1522,9 @@ function render() {
     case "paths":
       renderPathsScreen();
       break;
+    case "fire":
+      renderFireScreen();
+      break;
     case "planner":
       renderPlannerScreen();
       break;
@@ -1786,12 +1918,37 @@ appRoot.addEventListener("click", async (event) => {
       focusTarget("#time-heading");
       break;
     }
+    case "clear-fire":
+      state.clearingFire = true;
+      render();
+      focusTarget('[data-action="cancel-fire-clear"]');
+      break;
+    case "cancel-fire-clear": {
+      state.clearingFire = false;
+      render();
+      focusTarget('[data-action="clear-fire"]');
+      break;
+    }
+    case "confirm-fire-clear": {
+      if (await clearFireLogs()) {
+        state.clearingFire = false;
+        statusRegion.textContent = t("notice.fireCleared");
+      }
+      render();
+      focusTarget(state.clearingFire ? '[data-action="cancel-fire-clear"]' : "#fire-heading");
+      break;
+    }
     default:
       throw new Error(`Unknown action: ${actionButton.dataset.action}`);
   }
 });
 
 appRoot.addEventListener("input", (event) => {
+  if (event.target instanceof HTMLTextAreaElement && event.target.id === "fire-log-text") {
+    state.fireDraft = event.target.value;
+    appRoot.querySelector('#fire-log-form button[type="submit"]').disabled = !state.fireDraft.trim() || !fireReadable;
+    return;
+  }
   if (event.target instanceof HTMLTextAreaElement && event.target.id === "stone-text") {
     state.draft = event.target.value;
     appRoot.querySelector('#stone-form button[type="submit"]').disabled = !state.draft.trim() || !stonesReadable;
@@ -1830,6 +1987,23 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
+appRoot.addEventListener("submit", async (event) => {
+  if (!(event.target instanceof HTMLFormElement) || event.target.id !== "fire-log-form") return;
+  event.preventDefault();
+  const text = String(new FormData(event.target).get("text") ?? "");
+  if (state.saving || !text.trim() || text.length > 4000 || !fireReadable) return;
+  state.fireDraft = text;
+  if (await saveFireLog(text)) {
+    state.fireDraft = "";
+    render();
+    statusRegion.textContent = t("notice.fireLeft");
+    focusTarget("#fire-heading");
+  } else {
+    render();
+    focusTarget("#fire-log-text");
+  }
+});
+
 function readRoute() {
   const screen = window.location.hash.slice(1);
   state.screen = [...mainScreens, ...planningScreens].includes(screen) ? screen : "home";
@@ -1847,7 +2021,7 @@ window.addEventListener("popstate", () => {
 });
 
 window.addEventListener("storage", (event) => {
-  if (event.storageArea === window.localStorage && [null, STORAGE_KEY, STONES_STORAGE_KEY].includes(event.key)) refreshVisibleState();
+  if (event.storageArea === window.localStorage && [null, STORAGE_KEY, STONES_STORAGE_KEY, FIRE_STORAGE_KEY].includes(event.key)) refreshVisibleState();
 });
 window.addEventListener("focus", refreshVisibleState);
 window.addEventListener("pageshow", refreshVisibleState);
@@ -1856,3 +2030,4 @@ window.setInterval(refreshVisibleState, 30000);
 
 readRoute();
 render();
+pruneCooledFireLogs();

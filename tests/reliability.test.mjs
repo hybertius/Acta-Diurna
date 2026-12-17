@@ -10,13 +10,14 @@ import { runInNewContext } from "node:vm";
 const BOOKING_KEY = "training-planner.scheduled-activities.v1";
 const STONES_KEY = "acta-diurna.stones.v1";
 const DRAFT_KEY = "acta-diurna.draft.v1";
+const FIRE_KEY = "acta-diurna.fire.v1";
 const source = (file) => readFileSync(new URL(`../src/scripts/${file}`, import.meta.url), "utf8");
 const appSource = [
   source("locale.js").replace("export { locales, messages, translate };", ""),
   `const domain = (() => { ${source("domain.js").replace("export const", "const")} return trainingPlannerDomain; })();`,
   source("weekly-summary.js").replace("export { renderWeeklySummary };", ""),
   source("app.js").replace(/^import .*;\r?$/gm, ""),
-  "({ state, domain, locales, messages, t, changeLocale, landings, formatTime, getAvailableTimeSlots, getTimeSlot, render, readRoute, createWritingBackup, parseWritingBackup })",
+  "({ state, domain, locales, messages, t, changeLocale, landings, formatTime, getAvailableTimeSlots, getTimeSlot, render, readRoute, createWritingBackup, parseWritingBackup, pruneCooledFireLogs })",
 ].join("\n");
 
 function createBrowser() {
@@ -67,7 +68,12 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
   }
   const objectUrls = new Map();
   const root = new Element();
-  root.addEventListener = (name, listener) => appEvents.set(name, listener);
+  root.addEventListener = (name, listener) => {
+    const listeners = appEvents.get(name) ?? [];
+    listeners.push(listener);
+    appEvents.set(name, listeners);
+  };
+  const dispatchApp = (name, event) => Promise.all((appEvents.get(name) ?? []).map((listener) => listener(event)));
   const status = new Element();
   const metadata = new Element();
   const document = {
@@ -126,19 +132,25 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
     root, status, errors, globals,
     setTime(value) { now = new Date(value).getTime(); },
     click(action, dataset = {}) {
-      return appEvents.get("click")({ target: new Element({ action, ...dataset }) });
+      return dispatchApp("click", { target: new Element({ action, ...dataset }) });
     },
     submit(text) {
       const form = new Form();
       form.id = "stone-form";
       form.text = text;
-      return appEvents.get("submit")({ target: form, preventDefault() {} });
+      return dispatchApp("submit", { target: form, preventDefault() {} });
+    },
+    submitFire(text) {
+      const form = new Form();
+      form.id = "fire-log-form";
+      form.text = text;
+      return dispatchApp("submit", { target: form, preventDefault() {} });
     },
     input(text) {
       const textarea = new Textarea();
       textarea.id = "stone-text";
       textarea.value = text;
-      return appEvents.get("input")({ target: textarea });
+      return dispatchApp("input", { target: textarea });
     },
     chooseBackup(text, name = "writing.json") {
       const control = new Element();
@@ -147,7 +159,7 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
         if (text instanceof Error) throw text;
         return text;
       } }];
-      return appEvents.get("change")({ target: control });
+      return dispatchApp("change", { target: control });
     },
     fire(name, event = {}) { return windowEvents.get(name)?.(event); },
     show(screen) { tab.state.screen = screen; tab.render(); },
@@ -160,6 +172,14 @@ function storeCheckpoint(browser, text, savedAt = "2026-12-07T09:00:00.000Z") {
   browser.values.set(DRAFT_KEY, JSON.stringify({ version: 1, items: [item] }));
   return item;
 }
+
+function storeFireLogs(browser, logs) {
+  browser.values.set(FIRE_KEY, JSON.stringify({ version: 1, items: logs }));
+  return logs;
+}
+
+// The bootstrap prune holds the save flag until its lock callback drains.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function assertUnloadWarning(tab, expected) {
   let prevented = false;
@@ -566,7 +586,7 @@ test("every screen renders in both locales without missing messages", () => {
   const tab = openTab(createBrowser());
   for (const locale of ["en", "sv"]) {
     tab.changeLocale(locale);
-    for (const screen of ["home", "pile", "write", "paths", "planner", "times", "activities", "confirmation"]) {
+    for (const screen of ["home", "pile", "write", "paths", "planner", "times", "activities", "confirmation", "fire"]) {
       chooseBooking(tab);
       tab.show(screen);
       assert.doesNotMatch(tab.root.innerHTML, /undefined|\{minutes\}|\{count\}|>activity\.|>context\./, `${locale}:${screen}`);
@@ -2244,4 +2264,69 @@ test("Pages publication is manual, master-only and uploads only the tested stati
   const actions = [...workflow.matchAll(/^\s+uses: (\S+)$/gm)].map((match) => match[1]);
   assert.equal(actions.length, 5);
   assert.ok(actions.every((action) => /^actions\/[a-z-]+@[a-f0-9]{40}$/.test(action)));
+});
+
+test("a log inside the window hangs by the fire while cooled logs are pruned at the next visit", async () => {
+  const browser = createBrowser();
+  const nowMs = new Date("2026-12-07T09:00:00").getTime();
+  storeFireLogs(browser, [
+    { id: "warm", text: "Still warm.", createdAt: new Date(nowMs - 5 * 86400000).toISOString() },
+    { id: "edge", text: "Exactly seven days.", createdAt: new Date(nowMs - 7 * 86400000).toISOString() },
+    { id: "cooled", text: "Cooled already.", createdAt: new Date(nowMs - 9 * 86400000).toISOString() },
+  ]);
+  const tab = openTab(browser);
+  await settle();
+  tab.show("fire");
+  const shown = visibleText(tab.root.innerHTML);
+  assert.ok(shown.includes("Still warm."));
+  assert.ok(!shown.includes("Exactly seven days."));
+  assert.ok(!shown.includes("Cooled already."));
+  await tab.pruneCooledFireLogs();
+  assert.deepEqual(saved(browser, FIRE_KEY).map((log) => log.id), ["warm"]);
+});
+
+test("clearing the fire writes nothing when cancelled and removes only the fire when confirmed", async () => {
+  const browser = createBrowser();
+  storeFireLogs(browser, [{ id: "a", text: "One log.", createdAt: "2026-12-06T09:00:00.000Z" }]);
+  browser.values.set(STONES_KEY, JSON.stringify({ version: 1, items: [{ id: "s1", kind: "own", sourceId: null, text: "Mine.", createdAt: "2026-12-06T09:00:00.000Z" }] }));
+  const tab = openTab(browser);
+  await settle();
+  tab.show("fire");
+  await tab.click("clear-fire");
+  await tab.click("cancel-fire-clear");
+  assert.deepEqual(saved(browser, FIRE_KEY).map((log) => log.id), ["a"]);
+  await tab.click("clear-fire");
+  await tab.click("confirm-fire-clear");
+  assert.deepEqual(saved(browser, FIRE_KEY), []);
+  assert.equal(saved(browser, STONES_KEY).length, 1);
+  assert.ok(visibleText(tab.root.innerHTML).includes("No logs yet."));
+});
+
+test("two already-open tabs leaving logs concurrently keep both logs", async () => {
+  const browser = createBrowser();
+  const first = openTab(browser);
+  const second = openTab(browser);
+  await settle();
+  first.show("fire");
+  second.show("fire");
+  await first.submitFire("From the first tab.");
+  await second.submitFire("From the second tab.");
+  assert.deepEqual(saved(browser, FIRE_KEY).map((log) => log.text).sort(), ["From the first tab.", "From the second tab."]);
+});
+
+test("a failed fire save keeps the words in the box and makes no success claim", async () => {
+  const browser = createBrowser();
+  browser.failWrites = true;
+  const tab = openTab(browser);
+  await settle();
+  tab.show("fire");
+  await tab.submitFire("Words kept.");
+  assert.equal(browser.values.has(FIRE_KEY), false);
+  assert.equal(tab.state.fireWarning, "warning.fireSave");
+  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.fireSave")));
+  assert.match(tab.root.innerHTML, /id="fire-log-text"[^>]*>Words kept\./);
+  assert.notEqual(tab.status.textContent, tab.t("notice.fireLeft"));
+  browser.failWrites = false;
+  await tab.submitFire("Words kept.");
+  assert.equal(saved(browser, FIRE_KEY).length, 1);
 });

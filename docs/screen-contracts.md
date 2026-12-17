@@ -148,4 +148,6 @@ A draft contract for the campfire — the meeting place the flow sketch keeps
 returning to — now lives in [campfire-draft.md](./campfire-draft.md). It is a
 draft, not implemented: the room's name stays open, the act is settled as
 "Leave a log", the three questions above the box are suggestions only, and the
-visibility window is a knob with a one-week default.
+visibility window is a knob with a one-week default. Implemented the same day
+as route `#fire` under the settled name **Tender Campfire** (tagline *Thing by
+fire*); the draft now describes the built surface.
