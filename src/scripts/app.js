@@ -887,6 +887,7 @@ function renderPathsScreen() {
         <div class="path-list">
           <article><p class="eyebrow">${escapeHtml(t("paths.archiveEyebrow"))}</p><h3>Cairns</h3><p>${escapeHtml(t("paths.archiveText"))}</p><a href="https://hybertius.github.io/lore-cairns/archive/" target="_blank" rel="noopener noreferrer">${escapeHtml(t("paths.archiveLink"))} <span aria-hidden="true">↗</span></a></article>
           <article><p class="eyebrow">${escapeHtml(t("paths.guideEyebrow"))}</p><h3>${escapeHtml(t("paths.guideTitle"))}</h3><p>${escapeHtml(t("paths.guideText"))}</p><a href="https://hybertius.github.io/L.O.R.E-Cairns-Wiki/getting-started.html" target="_blank" rel="noopener noreferrer">${escapeHtml(t("paths.guideLink"))} <span aria-hidden="true">↗</span></a></article>
+          <article><p class="eyebrow">${escapeHtml(t("paths.galleryEyebrow"))}</p><h3>${escapeHtml(t("paths.galleryTitle"))}</h3><p>${escapeHtml(t("paths.galleryText"))}</p><a href="https://hybertius.github.io/L.O.R.E-Cairns-Gallery/" target="_blank" rel="noopener noreferrer">${escapeHtml(t("paths.galleryLink"))} <span aria-hidden="true">↗</span></a></article>
           <article><p class="eyebrow">${escapeHtml(t("paths.mountainEyebrow"))}</p><h3>${escapeHtml(t("paths.mountainTitle"))}</h3><p>${escapeHtml(t("paths.mountainText"))}</p><p class="prototype-note">${escapeHtml(t("paths.mountainNote"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="pile">${escapeHtml(t("paths.toPile"))} <span aria-hidden="true">→</span></button></article>
         </div>
       </div>
