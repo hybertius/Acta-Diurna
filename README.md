@@ -1,273 +1,160 @@
 # Acta Diurna
 
-A local prototype for a quiet place in the day: encounter a small Cairns
-excerpt, fetch another, keep it privately, or write a stone of your own.
-The training planner remains a separate path, alongside links to the archive
-and its guide. English is the default interface, with Swedish available from
-the language choice. The forest-and-paper palette stays; source excerpts and
-personal notes remain in their original words.
+A quiet place in the day, and a front door to the L.O.R.E. Cairns. Land on a
+short excerpt from the archive, fetch another, keep it privately, or write a
+stone of your own. Planning, Paths onward, and a Campfire sit alongside it.
+English is the default interface, with Swedish one click away. The forest-and-paper
+palette stays; source excerpts and personal words are never rewritten or translated.
 
-## Current update — 2026-12-20
+It is one of four public surfaces — this app, the Cairns archive, its wiki, and the
+gallery — and a static, build-free site: plain HTML, CSS and ES modules, with no
+framework, no dependencies and no server. Everything a visitor keeps stays in that
+browser's `localStorage`; nothing is sent anywhere.
 
-The planner keeps its general form and adds a small **Saved activities** list.
-Fill in a name and usual notes, then choose **Keep activity** before or instead
-of **Save plan**. Keeping an activity stores only its name and notes; it does
-not schedule anything or remember the date/time. Keeping unchanged words again
-does not add a duplicate. Changed words can be kept as another template.
+*Current state verified against the code on 2026-12-20.*
 
-**Use** fills the name and notes while leaving the selected date/time alone.
-If those fields already contain different words, the app asks before replacing
-them. **Remove** asks in place and never changes plans already created from the
-activity. Plans are independent copies, not live links to a template.
+## The five paths
 
-The current JSON format is `acta-diurna-backup`, version 3. It includes saved
-activities alongside plans, stones, source references and the kept checkpoint.
-Preview the file and restore **activities**, **plans**, **stones** and the
-**checkpoint** separately. Matching IDs are skipped; different words under the
-same ID stop that part without overwriting existing data. Version 1 writing
-backups and version 2 general backups still import, without inventing or
-replacing saved activities that those files did not contain.
+- **Home / Dagen** — a small landing: three attributed Cairns excerpts, manual
+  browsing (**Find another**), and **Keep in my pile** to save one privately. A
+  local selection, not a live connection to the archive.
+- **My pile / Min hög** — your saved excerpts and personal notes. Deletion asks in
+  place. Two ways out: **Download a text copy** for reading, and **Backup and
+  return** for a restorable file (below).
+- **Planning / Planera** — your own title, date, optional time and notes; a week
+  view and upcoming/earlier lists. **Saved activities** are reusable templates:
+  **Keep** stores name and notes only, **Use** fills the form without touching the
+  date/time, **Remove** never edits plans already made from it. Plans are
+  independent copies, not live links.
+- **Paths / Stigarna** — onward links to the archive, the wiki guide and the
+  gallery, plus a note on a possible future shared "mountain" that is not connected
+  here.
+- **Campfire / Bålet** — a meeting place with no same-hour required. Leave a log in
+  answer to three open questions; each log hangs for a set number of days, then
+  cools and clears from this browser. Nothing is sent and no author is recorded.
 
-Saved activities use `acta-diurna.activities.v1` in this browser's localStorage.
-They are not uploaded. Backups remain unencrypted, and unfinished forms,
-preferences, interface language and fire logs are still excluded.
+There is no account, publishing flow, notification service or live feed. Keeping a
+stone never submits it anywhere.
 
-The [first general planner](<Older Builds/2026-12-20-general-planner/PRESERVATION.md>)
-is preserved before this extension, beside the
-[training planner](<Older Builds/2026-12-19-training-planner/PRESERVATION.md>).
-Both are runnable, with notes pointing to their own code. The
-[exploration record](docs/exploration-2026-12-19.md) keeps these later decisions
-beside the earlier discussion. This update supersedes the version 2 description
-below; older checkpoint wording stays intact.
+## Temporally adjacent, not a daily obligation
 
-## Current update — 2026-12-19
+Acta Diurna is not a daily obligation. Landings have no designed expiry tied to the
+day, and returning does not create a backlog. There are no participation rewards,
+streaks or contribution-based standing — the journey is its own reward. Planning is
+an optional neighbour to the encounter, not its measure. Day-oriented labels do not
+establish a required cadence; the reasoning is in
+[Acta Diurna — a front for the Cairns](<docs/Acta Diurna - Cairns front.md>).
 
-Planning now accepts your own title, date, optional time and notes. Several plans
-can share a time; an untimed plan stays upcoming throughout its date. The week
-view, upcoming/earlier lists, explicit saving and safe removal remain. The training
-recommendation and sample-time flow is preserved, not discarded, in
-[Older Builds — training planner](<Older Builds/2026-12-19-training-planner/PRESERVATION.md>).
-That runnable snapshot links the decisions to both the archived code and its
-current counterparts. It is also a place to return for inspiration.
+## Everything stays in your browser
 
-Existing training bookings are copied into `acta-diurna.plans.v1` under locks,
-with stable identities and their original activity titles, dates and times.
-Their old storage is left untouched. The new collection remains authoritative
-when empty, so removed plans do not reappear. Reload older active tabs after
-updating; use a separate port when running the archived prototype.
+Each collection lives under its own `localStorage` key: `acta-diurna.stones.v1`,
+`.plans.v1`, `.activities.v1`, `.draft.v1`, `.fire.v1`, `.locale.v1`. Clearing
+browser data removes them. Uncheckpointed writing survives navigation and language
+changes inside the open app, but not a reload — **Save plan** and **Keep draft for
+later** are the explicit keeping actions. A kept draft checkpoint restores when you
+reopen the app; saving a stone clears its unchanged checkpoint, and a newer
+checkpoint from another tab is left alone.
 
-**Download backup**, available from Planning and My pile, now includes saved
-plans, stones, source references and the kept checkpoint. The current format is
-`acta-diurna-backup`, version 2; original `acta-diurna-writing` version 1 files
-still import. Preview first, then restore plans, stones and checkpoint separately.
-Matching records are skipped; different records with the same ID are never
-silently replaced. Unfinished forms, preferences, language and fire logs are not
-included. Files remain unencrypted and private; nothing is uploaded.
+## Backup and return
 
-Unfinished planner fields stay in the open app through navigation, language
-changes and cross-tab refresh, but are not autosaved. Closing or reloading can
-lose them; Save plan is the explicit keeping action.
+In **My pile** (and from Planning), **Download backup** writes a versioned UTF-8
+JSON file — `acta-diurna-backup`, version 3 — holding your stones (with original
+IDs, dates and source references), the kept draft checkpoint, saved plans and saved
+activities. Unfinished forms, preferences, interface language and fire logs are not
+included.
 
-The paragraphs below retain earlier checkpoints. This dated update supersedes
-their descriptions of sample-only planning and writing-only JSON backups.
+**Choose a backup** to preview it, then restore **stones**, **checkpoint**, **plans**
+and **activities** separately, each under its own storage lock. Matching IDs are
+skipped when their contents match; different words under the same ID stop that part
+without overwriting what is here. A different existing checkpoint is never replaced,
+and unfinished words in the current tab stay intact. Invalid files or unreadable
+storage are left untouched.
 
-## Temporally adjacent, not daily
-
-Acta Diurna is not a daily obligation. Landings have no designed expiry tied
-to the day, and returning does not create a backlog to complete. There are no
-participation rewards, streaks or contribution-based standing: the journey is
-its own reward. Planning remains an optional neighbour to the encounter, not
-its measure.
-
-The current day-oriented labels do not establish a required cadence. See the
-[documented clarification](<docs/Acta Diurna - Cairns front.md#temporally-adjacent-not-a-daily-obligation>)
-for the distinction and its design consequences; browser-storage limitations
-still apply.
-
-## What works
-
-- **Home / Dagen:** three attributed excerpts; manual browsing and private saving.
-- **My pile / Min hög:** saved excerpts and personal notes, deletion with an
-  in-page confirmation, and a plain-text export that keeps source attribution.
-- **Planning / Planera:** the sample activity flow, with back navigation,
-  selection preservation and a list of saved plans. One booking can be removed
-  after in-page confirmation; other plans and preferences stay intact.
-- **Paths / Stigarna:** links to the original Cairns archive and wiki, with an explicit
-  distinction between those places and a possible future shared mountain.
-
-There is no connected public mountain, publishing flow, account, notification
-service, or live content feed. Keeping a stone never submits it anywhere.
-
-## Project structure
-
-- `docs/` — product and design decisions
-- `src/` — static application markup, styles, and scripts
-- `assets/` — images, icons, and other static assets
-
-## Run locally
-
-From the repository root, run `python -m http.server 8000` and open
-`http://localhost:8000/src/` in a browser. The project uses plain HTML, CSS,
-and JavaScript and does not require a build step. Bookings, preferences and
-private stones are saved in separate keys in that browser's `localStorage`.
-Clearing browser data removes them; the private pile offers a text export.
-Uncheckpointed writing survives navigation within the open app, not a page reload.
-Use **Keep draft for later** to save a checkpoint separately in
-`acta-diurna.draft.v1`; opening the app restores those words. Later edits are not
-kept automatically, and keeping a checkpoint adds nothing to the private pile.
-Saving the stone clears its unchanged checkpoint; a newer checkpoint from another
-tab is left alone. Failed checkpoint saves retain the current words and report a
-warning. Checkpoints stay in this browser, not across devices, and clearing browser
-data removes them too.
-Available times and activities are sample data. Local storage is not a promise
-that the application itself can be reloaded offline.
-
-## Prepare a shareable static package
-
-2026-12-16: a local preparation step for the first GitHub Pages marker; no
-hosting configuration, upload or deployment is performed by this command.
-
-Run `node tools/prepare-static.mjs` to create `dist/` with a root `index.html`,
-modules, styles and an explicit list of the app's images. The copied modules'
-image paths are adjusted for the root entry; the source remains unchanged.
-Only these application files and an empty `.nojekyll` marker are included:
-no docs, debriefs, local tooling, credentials or browser writing.
-
-The destination must not already exist, so preparation cannot overwrite an
-existing folder or carry stale files into the package. For another preparation,
-create the ignored `build/` folder if needed and pass a fresh path below it,
-for example `node tools/prepare-static.mjs build/static-next`. Keep generated
-output out of commits.
-
-Preview the default package with
-`python -m http.server 8770 --bind 127.0.0.1 --directory dist`, then open
-`http://127.0.0.1:8770/`. A changed host or port is a different storage origin;
-bring existing writing deliberately through a backup rather than expecting it
-to appear. Same-origin tabs share saved stones, plans and the kept checkpoint,
-not their unfinished writing or route.
-
-Before deployment, walk through arrival and excerpt browsing, optional writing,
-checkpoint and reload, backup preview and separate restoration, English/Swedish,
-the existing sample-planning flow, source links and storage boundaries. Check
-both the root entry and a project-style subpath, plus narrow-screen layout and
-a fresh page with JavaScript disabled. The latter displays an explanatory
-message instead of an empty screen. Custom activities, planner exports and a
-new Cairns connection remain later work.
-
-Local acceptance, 2026-12-16: all 98 automated tests pass. Browser checks covered
-excerpt cycling and saving, literal multilingual writing, checkpoints and reload,
-language switching, shared saved writing with independent unfinished edits,
-text/JSON download payloads, separate restoration, duplicate imports and invalid
-or conflicting files. The existing booking flow, Back, language switching during
-review, removal cancellation and confirmation passed without disturbing writing.
-Root and project-subpath loading passed; all five source/path links returned 200.
-There was no horizontal overflow in 42 embedded-viewport checks at 320, 375 and
-1280 pixels in both locales, including populated piles. The fallback was checked
-in a fresh sandboxed frame with script execution disabled, not by changing an
-extension's settings. Test writing stayed on separate local origins; existing
-visitor writing was left untouched. No hosting configuration or deployment was
-performed.
-
-## Manual GitHub Pages deployment
-
-2026-12-16: [the workflow](.github/workflows/publish-static.yml) is prepared
-locally. It runs only through **Run workflow** on `master`, checks the tests,
-prepares the app-only package, and uploads only `dist/`. It does not run on
-pushes or pull requests. Official actions are pinned to full commit revisions;
-the preparation job has read-only permissions, while the deployment job alone
-gets Pages and identity-token write permissions.
-
-After the preparation changes are committed and pushed, choose **Settings →
-Pages → Build and deployment → Source → GitHub Actions** in the repository.
-Skip the suggested templates; do not publish the repository root or docs folder.
-When deployment is agreed, open **Actions → Publish static site → Run workflow**
-and select `master`. Selecting GitHub Actions as the source or pushing these
-files does not itself trigger this workflow.
-
-A local guard test checks the manual trigger, branch restriction, artifact path,
-action pins and permission separation; the full suite now has 99 cases. The
-workflow has not yet run on GitHub, and this preparation does not configure the
-remote repository or publish the site.
-
-## Recoverable writing backups
-
-In **My pile**, use **Download writing backup** for a versioned UTF-8 JSON file
-containing the private stones, their original IDs and dates, source-reference
-metadata, and the explicitly kept draft checkpoint. Uncheckpointed edits, plans,
-preferences and interface language are not included. The existing text copy remains
-available for reading; it is not a recoverable JSON backup.
-
-Choose a writing backup to preview it, then restore stones and the checkpoint
-separately. Matching stone IDs are skipped when their contents match; differing
-contents stop that part without overwriting the pile. A different existing
-checkpoint is never replaced, and unfinished words in the current tab stay intact.
-Each part is saved under its own storage lock; restoring one does not promise that
-the other succeeded. Invalid files or unreadable storage are left untouched.
-
-The format is `acta-diurna-writing`, version 1. Source-reference snapshots remain
-readable in the file; restoration accepts the app's current known excerpt IDs.
-Files are unencrypted and should be kept private. Nothing is uploaded, and hashing
-is left to the user's own tools and choice.
+The download is a plain file, so it carries between browsers and into a fresh
+session — the browser's own storage does not, but the file does. Earlier files still
+import: a version 1 writing-only backup restores stones and the checkpoint and leaves
+plans and activities unchanged; a version 2 general backup does the same for
+activities. Files are unencrypted and should be kept private; nothing is uploaded,
+and hashing is left to your own tools and choice.
 
 ## Interface language
 
-Choose **English** or **Svenska** in the shared header. English is the default;
-the chosen locale is saved separately in `acta-diurna.locale.v1`. Other open
-tabs keep their current language until you change it there or reload. A failed
-preference save leaves the chosen language active for the visit, with a warning.
+Choose **English** or **Svenska** in the shared header. English is the default; the
+choice is saved in `acta-diurna.locale.v1`. Other open tabs keep their language until
+you change it there or reload. Changing language preserves the route, valid choices,
+draft and stored collections. Excerpts, titles, authors, source links and personal
+words are never translated. Export headings follow the locale; the exported words and
+attribution stay original, with ISO saved timestamps. Dates use `en-GB` or `sv-SE`,
+times stay 24-hour, and weeks start Monday. Interface copy lives in
+`src/scripts/locale.js`; the English and Swedish catalogues share keys, and a test
+enforces it. Simplified Chinese remains a future pass, not an available locale yet.
 
-Changing language preserves the current route, valid booking choices, draft
-and stored collections. Excerpts, titles, authors, source links and personal
-words are never translated by this control. Export headings follow the locale;
-the exported words and attribution stay original, with ISO saved timestamps.
-Dates use `en-GB` or `sv-SE`, times remain 24-hour, and weeks still start Monday.
+## Run locally
 
-Interface copy lives in `src/scripts/locale.js`. Planner display metadata refers
-to message keys; fixed tie-breaking keeps recommendations independent of the
-language. No localisation library or build step is added. Simplified Chinese
-remains a future pass, not an available locale yet.
+From the repository root: `python -m http.server 8000`, then open
+`http://localhost:8000/src/`. Plain HTML, CSS and JavaScript — no build step. A
+background server dies with its session, so start a fresh one, and use a port you
+have not used before (or a private browser profile) so one visitor's `localStorage`
+does not leak into the next. Available times and activities are sample data.
+
+## Prepare a shareable static package
+
+`node tools/prepare-static.mjs` writes `dist/` with a root `index.html`, the modules,
+styles and an explicit list of the app's images; only application files and an empty
+`.nojekyll` marker are included — no docs, debriefs, local tooling, credentials or
+browser writing. The destination must not already exist, so a prepare cannot
+overwrite a folder or carry stale files in; for another build, pass a fresh path
+under the ignored `build/`, for example
+`node tools/prepare-static.mjs build/static-next`. Preview with
+`python -m http.server 8770 --bind 127.0.0.1 --directory dist`. A changed host or
+port is a different storage origin — bring existing writing over deliberately through
+a backup rather than expecting it to appear.
+
+## Publishing
+
+Pushing does not deploy. `.github/workflows/publish-static.yml` runs only when
+started by hand through **Run workflow** on `master`, and Sloth starts it. It checks
+the tests, prepares the app-only package and uploads only `dist/`; it does not run on
+pushes or pull requests. Only the files listed in `tools/prepare-static.mjs` are
+published — `docs/`, `tests/` and `AGENTS.md` stay in the repository.
 
 ## Reliability checks
 
-Run `node --test tests/reliability.test.mjs` with Node.js 24. No dependency
-installation is needed. The tests execute the application logic in isolated
-browser-like contexts sharing storage and a lock queue. They also cover locale
-catalogue parity, language persistence and failure states, translated screens,
-draft/selection preservation and unchanged recommendation order. Actual browser
-checks are still needed for rendering, keyboard focus and native cross-tab events.
+`node --test tests/reliability.test.mjs` (Node 24, no dependency install) runs the
+application logic in isolated browser-like contexts sharing storage and a lock queue.
+It covers storage and backup round-trips, locale catalogue parity, draft and
+selection preservation, and the publish guard. 87 cases as of 2026-12-20 — run the
+command for the live count. Private writes happen under same-origin Web Locks; if
+locking is unavailable, saves stop with a warning rather than risk overwriting
+another tab. A standing cross-surface browser pass lives in
+[docs/browser-smoke-checks.md](docs/browser-smoke-checks.md) — run it against a local
+server, never the published site.
 
-Private stones and bookings are updated under same-origin Web Locks, using the
-existing storage keys and formats. Use a browser with Web Locks on HTTPS or
-localhost; if locking is unavailable, saves stop with a warning rather than
-risk overwriting another tab. Reload older open tabs after updating the app so
-all writers use this protection. Preferences remain last-write-wins.
+## Project structure
 
-Open tabs refresh the pile and plan on storage changes and when returning to
-the page. Sample times are recalculated as time passes, with a final check
-inside the save lock. This remains a finite sample pool, not a live calendar.
-Invalid stored collections are left untouched, and failed note saves preserve
-the draft. These protections are not a backup; keep a text export when useful.
+- `src/` — markup, styles and ES-module scripts
+- `assets/` — images, icons and other static assets
+- `tools/` — local-only build helpers (not published)
+- `tests/` — the Node reliability suite
+- `docs/` — product and design decisions, dated snapshots and retired documents
+- `Older Builds/` — runnable preserved snapshots, each with its own notes
 
-## Planning documents
+## Where the reasoning lives
 
-Start with [Acta Diurna — a front for the Cairns](<docs/Acta Diurna - Cairns front.md>)
-for this iteration's intent, implemented behaviour, preview images, verification
-and localisation direction. For a dated snapshot of the app as it stands after
-the 2026-12-16 checkpoint and backup work, see
-[Acta Diurna — state of the app, 2026-12-16](docs/state-2026-12-16.md). The
-earlier concept and navigation notes remain beside it; assignment criteria,
-screen contracts and Figma decisions also retain the history of the
-training-planner scaffold. The campfire contract — drafted and implemented on
-2026-12-17 as the `#fire` route — lives in
-[campfire-draft.md](docs/campfire-draft.md), and forwarded visitor words are
-kept in [user-feedback.md](docs/user-feedback.md).
+- [Acta Diurna — a front for the Cairns](<docs/Acta Diurna - Cairns front.md>) —
+  this iteration's intent, implemented behaviour and localisation direction.
+- Dated snapshots: [2026-12-16](docs/state-2026-12-16.md) and
+  [2026-12-17](docs/state-2026-12-17.md), kept beside the earlier notes.
+- [exploration-2026-12-19.md](docs/exploration-2026-12-19.md) — decisions through the
+  planner and backup work.
+- [reader-routes.md](docs/reader-routes.md) — why the routes between the four
+  surfaces are shaped the way they are.
+- [campfire-draft.md](docs/campfire-draft.md) and
+  [user-feedback.md](docs/user-feedback.md).
+- **Retired READMEs** live in `docs/Readme Iterations/`, the most recent being
+  [README-2026-12-20.md](<docs/Readme Iterations/README-2026-12-20.md>). This README
+  supersedes it; the archive is kept as a record of how the reasoning evolved —
+  something to see, not something to measure value against.
 
-2026-12-17: a second dated snapshot,
-[Acta Diurna — state of the app, 2026-12-17](docs/state-2026-12-17.md), sits
-beside the first and records what changed since: publication, the fire, the
-gallery path and the narrow-screen type floor. The reasons behind the marked
-routes between the archive, the wiki, the gallery and this app are kept in
-[reader-routes.md](docs/reader-routes.md).
-
-Milestone 1 intentionally excludes reminders, real calendar integration,
-accounts, analytics, and machine-learning recommendations.
+Milestone 1 intentionally excludes reminders, real calendar integration, accounts,
+analytics and machine-learning recommendations.
