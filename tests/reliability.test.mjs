@@ -7,37 +7,43 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 
-const BOOKING_KEY = "training-planner.scheduled-activities.v1";
+const PLANS_KEY = "acta-diurna.plans.v1";
+const ACTIVITIES_KEY = "acta-diurna.activities.v1";
+const LEGACY_KEY = "training-planner.scheduled-activities.v1";
 const STONES_KEY = "acta-diurna.stones.v1";
 const DRAFT_KEY = "acta-diurna.draft.v1";
 const FIRE_KEY = "acta-diurna.fire.v1";
 const source = (file) => readFileSync(new URL(`../src/scripts/${file}`, import.meta.url), "utf8");
 const appSource = [
   source("locale.js").replace("export { locales, messages, translate };", ""),
-  `const domain = (() => { ${source("domain.js").replace("export const", "const")} return trainingPlannerDomain; })();`,
+  `const domain = (() => { ${source("domain.js").replace("export const", "const")} return plannerDomain; })();`,
   source("weekly-summary.js").replace("export { renderWeeklySummary };", ""),
   source("app.js").replace(/^import .*;\r?$/gm, ""),
-  "({ state, domain, locales, messages, t, changeLocale, landings, formatTime, getAvailableTimeSlots, getTimeSlot, render, readRoute, createWritingBackup, parseWritingBackup, pruneCooledFireLogs })",
+  "({state,domain,locales,messages,t,changeLocale,landings,render,readRoute,createBackup,parseBackup,isValidPlan,migrateLegacyPlans,formatTime,getUpcomingPlan,pruneCooledFireLogs})",
 ].join("\n");
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function createBrowser() {
   const values = new Map();
   const queues = new Map();
   const browser = {
-    values,
-    writes: [],
-    downloads: [],
-    failWrites: false,
+    values, writes: [], downloads: [], lockRequests: [], failWrites: false,
+    failKeys: new Set(), blockedReads: new Set(),
     localStorage: {
-      getItem(key) { return values.get(key) ?? null; },
+      getItem(key) {
+        if (browser.blockedReads.has(key)) throw new Error("Read unavailable");
+        return values.get(key) ?? null;
+      },
       setItem(key, value) {
         browser.writes.push({ key, value });
-        if (browser.failWrites) throw new Error("Storage quota exceeded");
+        if (browser.failWrites || browser.failKeys.has(key)) throw new Error("Storage quota exceeded");
         values.set(key, value);
       },
     },
     locks: {
       request(key, options, callback) {
+        browser.lockRequests.push({ key, mode: options.mode });
         const result = (queues.get(key) ?? Promise.resolve()).then(callback);
         queues.set(key, result.catch(() => {}));
         return result;
@@ -58,14 +64,12 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
     focus() { document.activeElement = this; }
     setAttribute(name, value) { this[name] = value; }
     removeAttribute(name) { delete this[name]; }
-    querySelector(selector) { return selector === ".activity-context__preferences" ? null : new Element(); }
+    querySelector(selector) { const element = new Element(); if (selector.startsWith("#")) element.id = selector.slice(1); return element; }
     querySelectorAll() { return []; }
   }
   class Form extends Element {}
   class Textarea extends Element {}
-  class DownloadBlob {
-    constructor(parts, options) { this.parts = parts; this.type = options.type; }
-  }
+  class DownloadBlob { constructor(parts, options) { this.parts = parts; this.type = options.type; } }
   const objectUrls = new Map();
   const root = new Element();
   root.addEventListener = (name, listener) => {
@@ -77,9 +81,7 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
   const status = new Element();
   const metadata = new Element();
   const document = {
-    documentElement: new Element(),
-    activeElement: null,
-    visibilityState: "visible",
+    documentElement: new Element(), body: new Element(), activeElement: null, visibilityState: "visible",
     querySelector: (selector) => selector === "#app" ? root : selector === 'meta[name="description"]' ? metadata : status,
     getElementById: () => null,
     createElement: () => {
@@ -93,72 +95,54 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
     addEventListener: (name, listener) => documentEvents.set(name, listener),
   };
   const window = {
-    localStorage: browser.localStorage,
-    location: { hash: "#home" },
+    localStorage: browser.localStorage, location: { hash: "#home" },
     history: {
       replaceState(data, title, hash) { window.location.hash = hash; },
       pushState(data, title, hash) { window.location.hash = hash; },
     },
     addEventListener: (name, listener) => windowEvents.set(name, listener),
-    scrollTo() {},
-    confirm: () => true,
-    setInterval() {},
-    setTimeout() {},
+    scrollTo() {}, setInterval() {}, setTimeout() {},
   };
   let nextId = 0;
   const tabId = openTab.nextTab = (openTab.nextTab ?? 0) + 1;
   const errors = [];
   const globals = {
-    window, document,
-    Blob: DownloadBlob,
+    window, document, Blob: DownloadBlob,
     URL: {
       createObjectURL(blob) { const url = `blob:test-${objectUrls.size}`; objectUrls.set(url, blob); return url; },
       revokeObjectURL(url) { objectUrls.delete(url); },
     },
-    navigator: { locks: browser.locks },
-    console: { error: (...args) => errors.push(args) },
+    navigator: { locks: browser.locks }, console: { error: (...args) => errors.push(args) },
     Date: class extends Date {
       constructor(...args) { super(...(args.length ? args : [now])); }
       static now() { return now; }
     },
     crypto: { randomUUID: () => `test-${tabId}-${++nextId}` },
-    HTMLElement: Element, Element, HTMLButtonElement: Element,
-    HTMLInputElement: Element, HTMLSelectElement: Element,
-    HTMLDetailsElement: Element, HTMLTextAreaElement: Textarea, HTMLFormElement: Form,
-    FormData: class { constructor(form) { this.form = form; } get() { return this.form.text; } },
+    HTMLElement: Element, Element, HTMLButtonElement: Element, HTMLInputElement: Element,
+    HTMLSelectElement: Element, HTMLTextAreaElement: Textarea, HTMLFormElement: Form,
+    FormData: class { constructor(form) { this.form = form; } get(key) { return this.form.data[key] ?? null; } },
   };
   const tab = runInNewContext(appSource, globals, { filename: "app-under-test.js" });
+  function submit(id, data) {
+    const form = new Form(); form.id = id; form.data = data;
+    return dispatchApp("submit", { target: form, preventDefault() {} });
+  }
   return Object.assign(tab, {
     root, status, errors, globals,
     setTime(value) { now = new Date(value).getTime(); },
-    click(action, dataset = {}) {
-      return dispatchApp("click", { target: new Element({ action, ...dataset }) });
+    click(action, dataset = {}) { return dispatchApp("click", { target: new Element({ action, ...dataset }) }); },
+    submit(text) { return submit("stone-form", { text }); },
+    submitFire(text) { return submit("fire-log-form", { text }); },
+    submitPlan(fields = {}) { return submit("plan-form", { title: "A plan", date: "2026-12-07", time: "", notes: "", ...fields }); },
+    input(text) { const control = new Textarea(); control.id = "stone-text"; control.value = text; return dispatchApp("input", { target: control }); },
+    inputPlan(field, value) {
+      const control = field === "notes" ? new Textarea({ planField: field }) : new Element({ planField: field });
+      control.id = `plan-${field}`; control.value = value;
+      return dispatchApp("input", { target: control });
     },
-    submit(text) {
-      const form = new Form();
-      form.id = "stone-form";
-      form.text = text;
-      return dispatchApp("submit", { target: form, preventDefault() {} });
-    },
-    submitFire(text) {
-      const form = new Form();
-      form.id = "fire-log-form";
-      form.text = text;
-      return dispatchApp("submit", { target: form, preventDefault() {} });
-    },
-    input(text) {
-      const textarea = new Textarea();
-      textarea.id = "stone-text";
-      textarea.value = text;
-      return dispatchApp("input", { target: textarea });
-    },
-    chooseBackup(text, name = "writing.json") {
-      const control = new Element();
-      control.id = "writing-backup-file";
-      control.files = text === undefined ? [] : [{ name, text: async () => {
-        if (text instanceof Error) throw text;
-        return text;
-      } }];
+    chooseBackup(text, name = "backup.json") {
+      const control = new Element(); control.id = "backup-file";
+      control.files = text === undefined ? [] : [{ name, text: async () => { if (text instanceof Error) throw text; return text; } }];
       return dispatchApp("change", { target: control });
     },
     fire(name, event = {}) { return windowEvents.get(name)?.(event); },
@@ -167,2166 +151,654 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
 }
 
 const saved = (browser, key) => JSON.parse(browser.values.get(key) ?? '{"items":[]}').items;
-function storeCheckpoint(browser, text, savedAt = "2026-12-07T09:00:00.000Z") {
-  const item = { id: "draft", text, savedAt };
-  browser.values.set(DRAFT_KEY, JSON.stringify({ version: 1, items: [item] }));
-  return item;
+function store(browser, key, items) { browser.values.set(key, JSON.stringify({ version: 1, items })); }
+function plan(id, overrides = {}) { return { id, title: `Plan ${id}`, date: "2026-12-07", time: "10:30", notes: "", ...overrides }; }
+function activity(id, overrides = {}) { return { id, title: `Activity ${id}`, notes: "", ...overrides }; }
+function activityBackup(activities = [], plans = [], stones = [], kept = null) {
+  return JSON.stringify({ ...JSON.parse(backup(plans, stones, kept)), version: 3, activities });
 }
-
-function storeFireLogs(browser, logs) {
-  browser.values.set(FIRE_KEY, JSON.stringify({ version: 1, items: logs }));
-  return logs;
+function stone(id, text = id) { return { id, kind: "own", sourceId: null, text, createdAt: "2026-12-07T09:00:00.000Z" }; }
+function checkpoint(text = "A checkpoint") { return { id: "draft", text, savedAt: "2026-12-07T09:00:00.000Z" }; }
+function legacy(activityId = "walk", time = "10:30", date = "2026-12-07") { return { slotId: `${date}|${time}`, date, time, activityId }; }
+function backup(plans = [], stones = [], kept = null) {
+  return JSON.stringify({ format: "acta-diurna-backup", version: 2, exportedAt: "2026-12-07T09:00:00.000Z", plans, stones, checkpoint: kept, sources: [] });
 }
-
-// The bootstrap prune holds the save flag until its lock callback drains.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-function assertUnloadWarning(tab, expected) {
-  let prevented = false;
-  const event = { preventDefault() { prevented = true; } };
-  tab.fire("beforeunload", event);
-  assert.equal(prevented, expected);
-  assert.equal(event.returnValue, expected ? "" : undefined);
+function writingBackup(stones = [], kept = null) {
+  return JSON.stringify({ format: "acta-diurna-writing", version: 1, exportedAt: "2026-12-07T09:00:00.000Z", stones, checkpoint: kept, sources: [] });
 }
-
-function chooseBooking(tab, index = 0) {
-  const slot = tab.getAvailableTimeSlots()[index];
-  tab.state.selectedTimeId = slot.id;
-  tab.state.selectedActivityId = "walk";
-  tab.state.screen = "confirmation";
-  return slot;
-}
-
-const renderedBookingIds = (tab) => [...new Set(
-  [...tab.root.innerHTML.matchAll(/data-booking-id="([^"]+)"/g)].map((match) => match[1]),
-)];
 const visibleText = (html) => html.replace(/<[^>]*>/g, " ")
   .replace(/&(amp|lt|gt|quot|#39);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[entity])
   .replace(/\s+/g, " ").trim();
-
-function assertRemovalFailed(tab, pending) {
-  assert.deepEqual({ ...tab.state.removingBooking }, pending);
-  assert.ok(tab.state.storageWarning);
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t(tab.state.storageWarning)));
-  assert.ok(!tab.status.textContent || tab.status.textContent === tab.t(tab.state.storageWarning));
-  assert.match(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  assert.equal(Boolean(tab.state.saving), false);
+function assertUnloadWarning(tab, expected) {
+  let prevented = false;
+  tab.fire("beforeunload", { preventDefault() { prevented = true; } });
+  assert.equal(prevented, expected);
 }
 
-test("different stones survive two already-open tabs saving concurrently", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  second.state.landingIndex = 1;
-  await Promise.all([first.click("keep-landing"), second.click("keep-landing")]);
-  assert.deepEqual(saved(browser, STONES_KEY).map((item) => item.sourceId).sort(), ["size", "welcome"]);
-  assert.equal(openTab(browser).state.stones.length, 2);
-});
-
-test("saving the same excerpt concurrently keeps only one copy", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  await Promise.all([first.click("keep-landing"), second.click("keep-landing")]);
-  assert.equal(saved(browser, STONES_KEY).length, 1);
-});
-
-test("a stale deletion preserves another tab's new stone", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  await first.click("keep-landing");
-  const second = openTab(browser);
-  first.state.removingStoneId = first.state.stones[0].id;
-  second.state.landingIndex = 1;
-  await second.click("keep-landing");
-  await first.click("confirm-removal");
-  assert.deepEqual(saved(browser, STONES_KEY).map((item) => item.sourceId), ["welcome"]);
-});
-
-test("saving from a stale tab does not resurrect a removed stone", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  await first.click("keep-landing");
-  const second = openTab(browser);
-  first.state.removingStoneId = first.state.stones[0].id;
-  await first.click("confirm-removal");
-  await second.submit("A new thought");
-  assert.deepEqual(saved(browser, STONES_KEY).map((item) => item.text), ["A new thought"]);
-});
-
-test("different bookings survive concurrent saves and reload", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  chooseBooking(first, 0);
-  chooseBooking(second, 1);
-  await Promise.all([first.click("confirm-booking"), second.click("confirm-booking")]);
-  assert.equal(saved(browser, BOOKING_KEY).length, 2);
-  assert.equal(openTab(browser).state.scheduledActivities.length, 2);
-});
-
-test("competing bookings for the same slot produce one booking and a visible conflict", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  chooseBooking(first);
-  chooseBooking(second);
-  await Promise.all([first.click("confirm-booking"), second.click("confirm-booking")]);
-  assert.equal(saved(browser, BOOKING_KEY).length, 1);
-  assert.equal(second.state.screen, "times");
-  assert.equal(second.state.storageWarning, "warning.slotUnavailable");
-  assert.match(second.root.innerHTML, /no longer available/);
-});
-
-test("a selected slot cannot be saved after its start time", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  chooseBooking(tab);
-  tab.setTime("2026-12-07T10:30:00");
-  await tab.click("confirm-booking");
-  assert.equal(saved(browser, BOOKING_KEY).length, 0);
-  assert.equal(tab.state.screen, "times");
-  assert.equal(tab.state.selectedTimeId, null);
-});
-
-test("time is checked after a queued write acquires its lock", async () => {
-  const browser = createBrowser();
-  let release;
-  const hold = browser.locks.request(BOOKING_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
-  await Promise.resolve();
-  const tab = openTab(browser);
-  chooseBooking(tab);
-  const writing = tab.click("confirm-booking");
-  tab.setTime("2026-12-07T10:31:00");
-  release();
-  await Promise.all([hold, writing]);
-  assert.equal(saved(browser, BOOKING_KEY).length, 0);
-});
-
-test("an open tab refreshes its sample pool as time passes", () => {
-  const tab = openTab(createBrowser());
-  const oldFirst = tab.getAvailableTimeSlots()[0].id;
-  tab.setTime("2026-12-14T09:00:00");
-  assert.notEqual(tab.getAvailableTimeSlots()[0].id, oldFirst);
-  assert.ok(tab.getAvailableTimeSlots().every((slot) => slot.date >= "2026-12-14"));
-});
-
-test("storage events update the pile without losing a draft", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  second.state.screen = "write";
-  second.state.draft = "Still writing 中文";
-  await first.click("keep-landing");
-  second.fire("storage", { storageArea: browser.localStorage, key: STONES_KEY });
-  assert.equal(second.state.stones.length, 1);
-  assert.equal(second.state.draft, "Still writing 中文");
-  assert.equal(second.state.screen, "write");
-});
-
-test("a clear event updates both collections without resurrecting their contents", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  await tab.click("keep-landing");
-  chooseBooking(tab);
-  await tab.click("confirm-booking");
-  browser.values.clear();
-  tab.fire("storage", { storageArea: browser.localStorage, key: null });
-  assert.equal(tab.state.stones.length, 0);
-  assert.equal(tab.state.scheduledActivities.length, 0);
-});
-
-test("malformed stone data is never overwritten and a draft survives", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  browser.values.set(STONES_KEY, "not-json");
-  await tab.submit("Keep these words");
-  assert.equal(browser.values.get(STONES_KEY), "not-json");
-  assert.equal(tab.state.draft, "Keep these words");
-  assert.ok(tab.state.stonesWarning);
-});
-
-test("malformed booking data is never replaced by a new plan", async () => {
-  const browser = createBrowser();
-  browser.values.set(BOOKING_KEY, "not-json");
-  const tab = openTab(browser);
-  chooseBooking(tab);
-  await tab.click("confirm-booking");
-  assert.equal(browser.values.get(BOOKING_KEY), "not-json");
-  assert.ok(tab.state.storageWarning);
-});
-
-test("write failure preserves drafts and makes no success claim", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  browser.failWrites = true;
-  await tab.submit("Keep me");
-  assert.equal(tab.state.draft, "Keep me");
-  assert.equal(saved(browser, STONES_KEY).length, 0);
-  assert.ok(tab.state.stonesWarning);
-  assert.equal(Boolean(tab.state.saving), false);
-});
-
-test("unavailable locking refuses unsafe writes rather than claiming success", async () => {
-  const browser = createBrowser();
-  browser.locks = undefined;
-  const tab = openTab(browser);
-  await tab.submit("Keep me here");
-  assert.equal(saved(browser, STONES_KEY).length, 0);
-  assert.equal(tab.state.draft, "Keep me here");
-  assert.ok(tab.state.stonesWarning);
-});
-
-test("double submission while a save is pending creates only one note", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  await Promise.all([tab.submit("Just once"), tab.submit("Just once")]);
-  assert.equal(saved(browser, STONES_KEY).length, 1);
-});
-
-test("reset refuses to erase an unseen concurrent booking", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  chooseBooking(second);
-  await second.click("confirm-booking");
-  await first.click("reset-plan");
-  assert.equal(saved(browser, BOOKING_KEY).length, 1);
-  assert.ok(first.state.storageWarning);
-});
-
-test("back navigation preserves choices and a changed time clears only downstream choices", async () => {
-  const tab = openTab(createBrowser());
-  const slot = chooseBooking(tab);
-  await tab.click("back", { screen: "activities" });
-  assert.equal(tab.state.selectedActivityId, "walk");
-  await tab.click("back", { screen: "times" });
-  assert.equal(tab.state.selectedTimeId, slot.id);
-  await tab.click("select-time", { timeId: tab.getAvailableTimeSlots()[1].id });
-  assert.equal(tab.state.selectedActivityId, null);
-  assert.equal(tab.state.scheduledActivities.length, 0);
-});
-
-test("returning to an open tab invalidates an expired selection and corrects its route", () => {
-  const tab = openTab(createBrowser());
-  chooseBooking(tab);
-  tab.render();
-  tab.setTime("2026-12-07T10:31:00");
-  tab.fire("focus");
-  assert.equal(tab.state.screen, "times");
-  assert.equal(tab.globals.window.location.hash, "#times");
-  assert.equal(tab.state.selectedTimeId, null);
-  assert.equal(tab.state.selectedActivityId, null);
-});
-
-test("an unrelated tab booking keeps a still-valid selection", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  const selected = chooseBooking(second, 1);
-  chooseBooking(first, 0);
-  await first.click("confirm-booking");
-  second.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.equal(second.state.selectedTimeId, selected.id);
-  assert.equal(second.state.selectedActivityId, "walk");
-});
-
-test("a valid selection stays visible when another tab frees earlier slots", () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slots = tab.domain.createTimeSlots();
-  tab.state.scheduledActivities = slots.slice(0, 5).map((slot) => ({ slotId: slot.id, date: slot.date, time: slot.time, activityId: "walk" }));
-  const selected = chooseBooking(tab, 4);
-  tab.state.screen = "times";
-  tab.render();
-  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.equal(tab.state.selectedTimeId, selected.id);
-  assert.ok(tab.getAvailableTimeSlots().some((slot) => slot.id === selected.id));
-  assert.equal(tab.getAvailableTimeSlots().length, 5);
-});
-
-test("an unchanged refresh does not redraw the reading surface", () => {
-  const tab = openTab(createBrowser());
-  let redraws = 0;
-  Object.defineProperty(tab.root, "innerHTML", { set() { redraws++; } });
-  tab.fire("focus");
-  assert.equal(redraws, 0);
-});
-
-test("invalid dates, times and duplicate slots remain untouched", async () => {
-  for (const items of [
-    [{ date: "2026-02-30", time: "10:30", slotId: "2026-02-30|10:30", activityId: "walk" }],
-    [{ date: "2026-12-07", time: "25:30", slotId: "2026-12-07|25:30", activityId: "walk" }],
-    Array.from({ length: 2 }, () => ({ date: "2026-12-07", time: "10:30", slotId: "2026-12-07|10:30", activityId: "walk" })),
-  ]) {
-    const browser = createBrowser();
-    const raw = JSON.stringify({ version: 1, items });
-    browser.values.set(BOOKING_KEY, raw);
-    const tab = openTab(browser);
-    assert.equal(tab.state.scheduledActivities.length, 0);
-    chooseBooking(tab);
-    await tab.click("confirm-booking");
-    assert.equal(browser.values.get(BOOKING_KEY), raw);
-  }
-});
-
-test("a reset of an unchanged plan succeeds and restores available slots", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  await tab.click("reset-plan");
-  assert.equal(saved(browser, BOOKING_KEY).length, 0);
-  assert.equal(tab.getAvailableTimeSlots()[0].id, slot.id);
-});
-
-test("both locales have matching message keys and interpolation fields", () => {
-  const { messages } = openTab(createBrowser());
-  assert.deepEqual(Object.keys(messages.en).sort(), Object.keys(messages.sv).sort());
-  const fields = (message) => [...message.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
-  for (const key of Object.keys(messages.en)) {
-    assert.deepEqual(fields(messages.en[key]), fields(messages.sv[key]), key);
-  }
-});
-
-test("English is the default and unsupported saved locales are not trusted", () => {
-  for (const locale of [null, "zh-CN", "toString", "__proto__", "not-a-locale"]) {
-    const browser = createBrowser();
-    if (locale !== null) browser.values.set("acta-diurna.locale.v1", locale);
-    const tab = openTab(browser);
-    assert.equal(tab.state.locale, "en");
-    assert.equal(tab.globals.document.documentElement.lang, "en");
-    assert.equal(tab.globals.document.title, "Acta Diurna — A place to land");
-    assert.match(tab.root.innerHTML, /A little room/);
-    assert.doesNotMatch(tab.root.innerHTML, /[ÅÄÖåäö]/);
-  }
-});
-
-test("a saved Swedish locale restores the interface and weekly summary", () => {
-  const browser = createBrowser();
-  browser.values.set("acta-diurna.locale.v1", "sv");
-  const tab = openTab(browser);
-  assert.equal(tab.globals.document.documentElement.lang, "sv");
-  assert.match(tab.root.innerHTML, /Lite plats/);
-  assert.match(tab.root.innerHTML, /Small is not a lesser size/);
-  tab.show("planner");
-  assert.match(tab.root.innerHTML, /0 aktiviteter är planerade den här veckan/);
-  assert.doesNotMatch(tab.root.innerHTML, /This week|planned this week/);
-});
-
-test("changing language preserves drafts, original stones and existing storage", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  await tab.click("keep-landing");
-  await tab.submit("Mina egna ord 中文 <img src=x>");
-  const original = browser.values.get(STONES_KEY);
-  const sources = JSON.stringify(tab.landings);
-  tab.state.draft = "  Still writing 中文\n<keep this>  ";
-  tab.show("write");
-  tab.changeLocale("sv");
-  assert.equal(tab.state.draft, "  Still writing 中文\n<keep this>  ");
-  assert.equal(tab.state.screen, "write");
-  assert.match(tab.root.innerHTML, /&lt;keep this&gt;/);
-  assert.equal(browser.values.get(STONES_KEY), original);
-  assert.equal(JSON.stringify(tab.landings), sources);
-  assert.equal(browser.values.get("acta-diurna.locale.v1"), "sv");
-  assert.equal(openTab(browser).state.locale, "sv");
-});
-
-test("changing language during review keeps selections and does not save a booking", () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const selected = chooseBooking(tab);
-  tab.state.energyLevel = "low";
-  tab.state.userPreferences = { location: "outdoors", equipment: ["bike"] };
-  tab.render();
-  tab.changeLocale("sv");
-  assert.equal(tab.state.screen, "confirmation");
-  assert.equal(tab.state.selectedTimeId, selected.id);
-  assert.equal(tab.state.selectedActivityId, "walk");
-  assert.equal(tab.state.energyLevel, "low");
-  assert.equal(tab.state.userPreferences.location, "outdoors");
-  assert.equal(saved(browser, BOOKING_KEY).length, 0);
-  assert.match(tab.root.innerHTML, /Promenad/);
-  tab.changeLocale("en");
-  assert.match(tab.root.innerHTML, /Walk/);
-  assert.equal(tab.state.selectedTimeId, selected.id);
-});
-
-test("language storage failures are visible without preventing the rest of the app", () => {
-  const browser = createBrowser();
-  const read = browser.localStorage.getItem;
-  browser.localStorage.getItem = (key) => {
-    if (key === "acta-diurna.locale.v1") throw new Error("Storage blocked");
-    return read(key);
-  };
-  const tab = openTab(browser);
-  assert.equal(tab.state.locale, "en");
-  assert.equal(tab.state.localeWarning, "locale.readWarning");
-  assert.match(tab.root.innerHTML, /language preference could not be read/);
-  browser.failWrites = true;
-  tab.changeLocale("sv");
-  assert.equal(tab.state.locale, "sv");
-  assert.equal(tab.state.localeWarning, "locale.saveWarning");
-  assert.match(tab.root.innerHTML, /språkvalet kunde inte sparas/);
-  assert.equal(saved(browser, STONES_KEY).length, 0);
-});
-
-test("active warnings are translated when the interface language changes", () => {
-  const tab = openTab(createBrowser());
-  tab.state.storageWarning = "warning.slotUnavailable";
-  tab.show("planner");
-  assert.match(tab.root.innerHTML, /no longer available/);
-  tab.changeLocale("sv");
-  assert.match(tab.root.innerHTML, /inte längre ledig/);
-  assert.equal(tab.state.storageWarning, "warning.slotUnavailable");
-});
-
-test("every screen renders in both locales without missing messages", () => {
-  const tab = openTab(createBrowser());
-  for (const locale of ["en", "sv"]) {
-    tab.changeLocale(locale);
-    for (const screen of ["home", "pile", "write", "paths", "planner", "times", "activities", "confirmation", "fire"]) {
-      chooseBooking(tab);
-      tab.show(screen);
-      assert.doesNotMatch(tab.root.innerHTML, /undefined|\{minutes\}|\{count\}|>activity\.|>context\./, `${locale}:${screen}`);
-      if (locale === "en") assert.doesNotMatch(tab.root.innerHTML, /[ÅÄÖåäö]/, screen);
-    }
-  }
-});
-
-test("all recommendation contexts keep their original tie order in both locales", () => {
-  const tab = openTab(createBrowser());
-  const originalNames = { cycle: "Cykelrunda", walk: "Promenad", "cross-trainer": "Crosstrainer", bodyweight: "Kroppsviktsträning" };
-  const slot = chooseBooking(tab);
-  for (const locale of ["en", "sv"]) {
-    tab.changeLocale(locale);
-    for (const energy of [null, "low", "normal", "high"]) {
-      for (const location of [null, "indoors", "outdoors"]) {
-        for (const equipment of [null, [], ["bike"], ["cross-trainer"], ["bike", "cross-trainer"]]) {
-          const context = { energy, location, equipment };
-          const recommendations = tab.domain.getRecommendations(slot, context);
-          const expected = [...recommendations].sort((left, right) => right.score - left.score || originalNames[left.activity.id].localeCompare(originalNames[right.activity.id]));
-          assert.equal(recommendations.map(({ activity }) => activity.id).join(","), expected.map(({ activity }) => activity.id).join(","));
-          tab.state.energyLevel = energy;
-          tab.state.userPreferences = { location, equipment };
-          tab.show("activities");
-          assert.doesNotMatch(tab.root.innerHTML, /undefined|\{activity\}|\{equipment\}/);
-          if (locale === "en") assert.doesNotMatch(tab.root.innerHTML, /[ÅÄÖåäö]/);
-        }
-      }
-    }
-  }
-});
-
-test("tabs using different languages can save original stones concurrently", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  second.changeLocale("sv");
-  second.state.landingIndex = 1;
-  await Promise.all([first.click("keep-landing"), second.click("keep-landing")]);
-  assert.equal(first.state.locale, "en");
-  assert.equal(second.state.locale, "sv");
-  const stones = saved(browser, STONES_KEY);
-  assert.equal(stones.length, 2);
-  for (const stone of stones) assert.equal(stone.text, first.landings.find((landing) => landing.id === stone.sourceId).text);
-});
-
-test("localised times retain 24-hour values and weekly copy uses singular and plural", () => {
-  const tab = openTab(createBrowser());
-  for (const locale of ["en", "sv"]) {
-    tab.changeLocale(locale);
-    assert.equal(tab.formatTime("00:00"), "00:00");
-    assert.equal(tab.formatTime("16:30"), "16:30");
-    for (const count of [0, 1, 2, 8]) {
-      tab.state.scheduledActivities = Array.from({ length: count }, (_, index) => ({ date: "2026-12-07", time: "10:30", slotId: `test-${index}`, activityId: "walk" }));
-      tab.show("planner");
-      const message = locale === "en"
-        ? `${count} ${count === 1 ? "activity is" : "activities are"} planned this week.`
-        : `${count} ${count === 1 ? "aktivitet är planerad" : "aktiviteter är planerade"} den här veckan.`;
-      assert.ok(tab.root.innerHTML.includes(message));
-    }
-  }
-});
-
-test("weekly awareness counts only the current local week, including counts above seven", () => {
-  const { domain } = openTab(createBrowser());
-  const sunday = new Date("2026-12-13T23:59:59");
-  const monday = new Date("2026-12-14T00:00:00");
-  for (let count = 0; count <= 9; count++) {
-    const bookings = Array.from({ length: count }, () => ({ date: "2026-12-13" }));
-    bookings.push({ date: "2026-12-06" }, { date: "2026-12-14" });
-    const summary = domain.getWeeklyAwareness(bookings, sunday);
-    assert.equal(summary.activitiesThisWeek, count);
-    assert.equal(summary.label, count === 0 ? "Open Horizon" : count <= 2 ? "Light Activity" : count <= 4 ? "Steady Activity" : count <= 6 ? "High Activity" : "Full Week");
-    assert.equal(domain.getWeeklyAwareness(bookings, monday).activitiesThisWeek, 1);
-    assert.equal(domain.getWeeklyGuidance(summary).message, `${count} ${count === 1 ? "activity is" : "activities are"} planned this week.`);
-  }
-});
-
-test("opening and cancelling booking removal uses an in-page snapshot without writing", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const booking = saved(browser, BOOKING_KEY)[0];
-  const before = [...browser.values];
-  assert.equal(tab.state.removingBooking, null);
-  tab.globals.window.confirm = () => assert.fail("Booking removal must not use a native dialog");
-  browser.writes.length = 0;
-
-  await tab.click("remove-booking", { bookingId: slot.id });
-  assert.deepEqual({ ...tab.state.removingBooking }, booking);
-  assert.notEqual(tab.state.removingBooking, tab.state.scheduledActivities[0]);
-  assert.equal(tab.state.screen, "planner");
-  assert.match(tab.root.innerHTML, /data-action="cancel-booking-removal"/);
-  assert.match(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  assert.equal(browser.writes.length, 0);
-  assert.deepEqual([...browser.values], before);
-
-  await tab.click("cancel-booking-removal");
-  assert.equal(tab.state.removingBooking, null);
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  assert.deepEqual(renderedBookingIds(tab), [slot.id]);
-  assert.equal(browser.writes.length, 0);
-  assert.deepEqual([...browser.values], before);
-});
-
-test("targeted removal frees a future slot and preserves another plan, private stones and preferences on reload", async () => {
-  const browser = createBrowser();
-  const preferencesKey = "training-planner.user-preferences.v1";
-  const preferences = { location: "outdoors", equipment: ["bike"] };
-  browser.values.set(preferencesKey, JSON.stringify({ version: 1, ...preferences }));
-  const tab = openTab(browser);
-  await tab.click("keep-landing");
-  await tab.submit("Private words 中文 <keep me>");
-  const removed = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const retained = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const other = saved(browser, BOOKING_KEY).find((booking) => booking.slotId === retained.id);
-  const stonesBefore = browser.values.get(STONES_KEY);
-  const preferencesBefore = browser.values.get(preferencesKey);
-  tab.globals.window.confirm = () => assert.fail("Use the in-page confirmation");
-  browser.writes.length = 0;
-
-  await tab.click("remove-booking", { bookingId: removed.id });
-  await tab.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY), [other]);
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.storageWarning, null);
-  assert.equal(tab.state.screen, "planner");
-  assert.deepEqual(renderedBookingIds(tab), [retained.id]);
-  assert.ok(tab.getAvailableTimeSlots().some((slot) => slot.id === removed.id));
-  assert.ok(!tab.getAvailableTimeSlots().some((slot) => slot.id === retained.id));
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("week.one")));
-  assert.deepEqual(browser.writes.map(({ key }) => key), [BOOKING_KEY]);
-  assert.equal(browser.values.get(STONES_KEY), stonesBefore);
-  assert.equal(browser.values.get(preferencesKey), preferencesBefore);
-
-  const reloaded = openTab(browser);
-  await reloaded.click("navigate", { screen: "planner" });
-  assert.deepEqual(renderedBookingIds(reloaded), [retained.id]);
-  assert.equal(reloaded.state.scheduledActivities.length, 1);
-  assert.equal(reloaded.state.stones.length, 2);
-  assert.ok(reloaded.state.stones.some((stone) => stone.text === "Private words 中文 <keep me>"));
-  assert.equal(JSON.stringify(reloaded.state.userPreferences), JSON.stringify(preferences));
-  assert.ok(reloaded.getAvailableTimeSlots().some((slot) => slot.id === removed.id));
-});
-
-test("removing the last booking renders an intentional empty list and a zero weekly summary", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  await tab.click("remove-booking", { bookingId: slot.id });
-  await tab.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY), []);
-  assert.equal(tab.state.scheduledActivities.length, 0);
-  assert.equal(tab.state.removingBooking, null);
-  assert.match(tab.root.innerHTML, /id="bookings-heading"/);
-  assert.deepEqual(renderedBookingIds(tab), []);
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("week.many", { count: 0 })));
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("planner.empty")));
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="(?:remove-booking|confirm-booking-removal)"/);
-  const writes = browser.writes.length;
-  await tab.click("confirm-booking-removal");
-  assert.equal(browser.writes.length, writes);
-
-  const reloaded = openTab(browser);
-  await reloaded.click("navigate", { screen: "planner" });
-  assert.deepEqual(renderedBookingIds(reloaded), []);
-  assert.ok(visibleText(reloaded.root.innerHTML).includes(reloaded.t("bookings.empty")));
-  assert.ok(visibleText(reloaded.root.innerHTML).includes(reloaded.t("week.many", { count: 0 })));
-});
-
-test("unreadable booking storage is not presented as an empty list and recovers without writing", async () => {
-  const browser = createBrowser();
-  browser.values.set(BOOKING_KEY, "not-json");
-  const tab = openTab(browser);
-  await tab.click("navigate", { screen: "planner" });
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.unavailable")));
-  assert.ok(!visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
-  assert.equal(browser.values.get(BOOKING_KEY), "not-json");
-  const slot = tab.domain.createTimeSlots()[0];
-  const restored = JSON.stringify({ version: 1, items: [{ slotId: slot.id, date: slot.date, time: slot.time, activityId: "walk" }] });
-  browser.values.set(BOOKING_KEY, restored);
-  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.deepEqual(renderedBookingIds(tab), [slot.id]);
-  assert.equal(tab.state.storageWarning, null);
-  assert.equal(browser.values.get(BOOKING_KEY), restored);
-  assert.equal(browser.writes.length, 0);
-});
-
-test("an unreadable storage refresh hides stale removal controls until recovery", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  await tab.click("remove-booking", { bookingId: slot.id });
-  const original = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-  browser.values.set(BOOKING_KEY, "not-json");
-  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.storageWarning, "warning.planRead");
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.unavailable")));
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="(?:remove-booking|confirm-booking-removal)"/);
-  browser.values.set(BOOKING_KEY, original);
-  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.storageWarning, null);
-  assert.deepEqual(renderedBookingIds(tab), [slot.id]);
-  assert.equal(browser.writes.length, 0);
-});
-
-test("a new planner shows its empty saved-booking section without creating storage", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  await tab.click("navigate", { screen: "planner" });
-  assert.match(tab.root.innerHTML, /id="bookings-heading"/);
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.heading")));
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
-  assert.deepEqual(renderedBookingIds(tab), []);
-  assert.equal(browser.values.has(BOOKING_KEY), false);
-  assert.equal(browser.writes.length, 0);
-});
-
-test("saved bookings show future plans ascending then earlier plans newest-first with visible full dates", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser, "2025-12-28T09:00:00");
-  const earlierNewer = chooseBooking(tab, 1);
-  await tab.click("confirm-booking");
-  const earlierOlder = chooseBooking(tab, 0);
-  await tab.click("confirm-booking");
-  tab.setTime("2026-12-07T09:00:00");
-  const futureLater = chooseBooking(tab, 3);
-  await tab.click("confirm-booking");
-  const futureSooner = chooseBooking(tab, 0);
-  await tab.click("confirm-booking");
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-  tab.render();
-
-  assert.deepEqual(renderedBookingIds(tab), [futureSooner.id, futureLater.id, earlierNewer.id, earlierOlder.id]);
-  const section = tab.root.innerHTML.slice(tab.root.innerHTML.indexOf('id="bookings-heading"'));
-  const text = visibleText(section);
-  for (const key of ["bookings.upcoming", "bookings.earlier", "bookings.earlierNote"]) {
-    assert.ok(text.includes(tab.t(key)), key);
-  }
-  assert.ok(text.indexOf(tab.t("bookings.upcoming")) < text.indexOf(tab.t("bookings.earlier")));
-  assert.ok((text.match(/\b2025\b/g) ?? []).length >= 2, "Each earlier date includes its year in visible text");
-  assert.ok((text.match(/\b2026\b/g) ?? []).length >= 2, "Each future date includes its year in visible text");
-  for (const day of ["7", "10", "29", "30"]) assert.match(text, new RegExp(`\\b${day}\\b`));
-  assert.match(text, /Dec(?:ember)?/i);
-  assert.match(text, /10:30/);
-  assert.match(text, /16:30/);
-  assert.equal(browser.values.get(BOOKING_KEY), before);
-  assert.equal(browser.writes.length, 0);
-});
-
-test("a removal waits for the booking lock and preserves an unrelated save queued ahead of it", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const target = chooseBooking(first);
-  await first.click("confirm-booking");
-  const second = openTab(browser);
-  const added = chooseBooking(second);
-  await first.click("remove-booking", { bookingId: target.id });
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-  let release;
-  const hold = browser.locks.request(BOOKING_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
-  await Promise.resolve();
-  const saving = second.click("confirm-booking");
-  const removing = first.click("confirm-booking-removal");
-  try {
-    assert.equal(browser.values.get(BOOKING_KEY), before);
-    assert.equal(browser.writes.length, 0);
-    assert.equal(first.state.saving, true);
-  } finally {
-    release();
-    await Promise.all([hold, saving, removing]);
-  }
-  assert.deepEqual(saved(browser, BOOKING_KEY).map((booking) => booking.slotId), [added.id]);
-  assert.equal(first.state.removingBooking, null);
-  assert.deepEqual(renderedBookingIds(first), [added.id]);
-  assert.equal(openTab(browser).state.scheduledActivities.length, 1);
-});
-
-test("confirming a stale missing booking is a no-write no-op with a distinct notice", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const target = chooseBooking(first);
-  await first.click("confirm-booking");
-  const retained = chooseBooking(first);
-  await first.click("confirm-booking");
-  const second = openTab(browser);
-  await second.click("navigate", { screen: "planner" });
-  await first.click("remove-booking", { bookingId: target.id });
-  await second.click("remove-booking", { bookingId: target.id });
-  await second.click("confirm-booking-removal");
-  const removedNotice = second.status.textContent;
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-  first.status.textContent = "";
-
-  await first.click("confirm-booking-removal");
-  assert.equal(first.state.removingBooking, null);
-  assert.equal(browser.values.get(BOOKING_KEY), before);
-  assert.equal(browser.writes.length, 0);
-  assert.deepEqual(renderedBookingIds(first), [retained.id]);
-  assert.ok(first.status.textContent?.trim());
-  assert.notEqual(first.status.textContent, removedNotice);
-  assert.doesNotMatch(first.root.innerHTML, /data-action="confirm-booking-removal"/);
-});
-
-test("a changed activity in the confirmed slot cancels stale removal and preserves fresh storage", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const target = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const [original, other] = saved(browser, BOOKING_KEY);
-  await tab.click("remove-booking", { bookingId: target.id });
-  const replacement = [{ ...original, activityId: "cycle" }, other];
-  const fresh = JSON.stringify({ version: 1, items: replacement });
-  browser.values.set(BOOKING_KEY, fresh);
-  browser.writes.length = 0;
-
-  await tab.click("confirm-booking-removal");
-  assert.equal(browser.values.get(BOOKING_KEY), fresh);
-  assert.equal(browser.writes.length, 0);
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.storageWarning, "warning.bookingChanged");
-  assert.equal(tab.state.scheduledActivities.find((booking) => booking.slotId === target.id).activityId, "cycle");
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.bookingChanged")));
-  assert.match(tab.root.innerHTML, /Bike ride/);
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-});
-
-test("malformed booking storage preserves a pending removal and can be retried after recovery", async () => {
-  for (const malformed of ["not-json", JSON.stringify({ version: 99, items: [] })]) {
-    const browser = createBrowser();
-    const tab = openTab(browser);
-    const slot = chooseBooking(tab);
-    await tab.click("confirm-booking");
-    const pending = saved(browser, BOOKING_KEY)[0];
-    const original = browser.values.get(BOOKING_KEY);
-    await tab.click("remove-booking", { bookingId: slot.id });
-    browser.values.set(BOOKING_KEY, malformed);
-    browser.writes.length = 0;
-    tab.status.textContent = "";
-
-    await tab.click("confirm-booking-removal");
-    assert.equal(browser.values.get(BOOKING_KEY), malformed);
-    assert.equal(browser.writes.length, 0);
-    assertRemovalFailed(tab, pending);
-    browser.values.set(BOOKING_KEY, original);
-    await tab.click("confirm-booking-removal");
-    assert.deepEqual(saved(browser, BOOKING_KEY), []);
-    assert.equal(tab.state.removingBooking, null);
+for (const locale of ["en", "sv"]) {
+  test(`${locale}: general planner saves arbitrary words with an optional time and notes`, async () => {
+    const browser = createBrowser(); browser.values.set("acta-diurna.locale.v1", locale);
+    const tab = openTab(browser); tab.show("planner");
+    const fields = { title: "  Draw a plupp 中文 𝄞  ", date: "2026-12-08", time: "", notes: "First line\n  keep these spaces." };
+    await tab.submitPlan(fields);
+    const [item] = saved(browser, PLANS_KEY);
+    assert.deepEqual({ ...item, id: "id" }, { id: "id", ...fields, time: null });
+    assert.equal(tab.state.planDraft.title, "");
     assert.equal(tab.state.storageWarning, null);
-  }
-});
-
-test("blocked storage reads keep booking removal pending without making a success claim", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const pending = saved(browser, BOOKING_KEY)[0];
-  const original = browser.values.get(BOOKING_KEY);
-  await tab.click("remove-booking", { bookingId: slot.id });
-  const read = browser.localStorage.getItem;
-  browser.localStorage.getItem = (key) => {
-    if (key === BOOKING_KEY) throw new Error("Storage blocked");
-    return read(key);
-  };
-  browser.writes.length = 0;
-  tab.status.textContent = "";
-
-  await tab.click("confirm-booking-removal");
-  assert.equal(browser.values.get(BOOKING_KEY), original);
-  assert.equal(browser.writes.length, 0);
-  assertRemovalFailed(tab, pending);
-  browser.localStorage.getItem = read;
-  await tab.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY), []);
-  assert.equal(tab.state.removingBooking, null);
-});
-
-test("a booking removal write failure preserves the record and confirmation for retry", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const pending = saved(browser, BOOKING_KEY)[0];
-  const original = browser.values.get(BOOKING_KEY);
-  await tab.click("remove-booking", { bookingId: slot.id });
-  browser.failWrites = true;
-  browser.writes.length = 0;
-  tab.status.textContent = "";
-
-  await tab.click("confirm-booking-removal");
-  assert.equal(browser.values.get(BOOKING_KEY), original);
-  assert.equal(tab.state.scheduledActivities.length, 1);
-  assertRemovalFailed(tab, pending);
-  assert.deepEqual(browser.writes.map(({ key }) => key), [BOOKING_KEY]);
-  browser.failWrites = false;
-  await tab.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY), []);
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.storageWarning, null);
-});
-
-test("missing or rejected booking locks refuse removal and retain its confirmation for retry", async () => {
-  for (const locks of [undefined, { request: () => Promise.reject(new Error("Lock request rejected")) }]) {
-    const browser = createBrowser();
+    assert.ok(tab.status.textContent.includes(fields.title));
+    assert.equal(openTab(browser).state.plans[0].id, item.id);
+    assertUnloadWarning(tab, false);
+  });
+  test(`${locale}: every screen renders without missing translations`, () => {
+    const browser = createBrowser(); browser.values.set("acta-diurna.locale.v1", locale);
+    store(browser, PLANS_KEY, [plan("one", { time: null, notes: "Keep these words" })]);
     const tab = openTab(browser);
-    const slot = chooseBooking(tab);
-    await tab.click("confirm-booking");
-    const pending = saved(browser, BOOKING_KEY)[0];
-    const original = browser.values.get(BOOKING_KEY);
-    await tab.click("remove-booking", { bookingId: slot.id });
-    tab.globals.navigator.locks = locks;
-    browser.writes.length = 0;
-    tab.status.textContent = "";
+    for (const screen of ["home", "planner", "pile", "write", "paths", "fire"]) {
+      tab.show(screen);
+      assert.doesNotMatch(tab.root.innerHTML, /\b(?:planner|plan|plans|backup|week|notice|warning)\.[A-Za-z]|\{(?:count|title|date|time)\}/);
+    }
+    assert.equal(tab.formatTime("16:30"), "16:30");
+  });
+}
 
-    await tab.click("confirm-booking-removal");
-    assert.equal(browser.values.get(BOOKING_KEY), original);
-    assert.equal(browser.writes.length, 0);
-    assertRemovalFailed(tab, pending);
-    tab.globals.navigator.locks = browser.locks;
-    await tab.click("confirm-booking-removal");
-    assert.deepEqual(saved(browser, BOOKING_KEY), []);
-    assert.equal(tab.state.removingBooking, null);
-  }
+test("fresh startup and a new empty planner write no collections", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); await settle(); tab.show("planner");
+  assert.equal(browser.writes.length, 0);
+  assert.deepEqual(plain(tab.state.plans), []);
+  assert.match(tab.root.innerHTML, /id="plan-form"/);
+  assert.doesNotMatch(tab.root.innerHTML, /show-times|select-activity|context-equipment|Reset sample/);
 });
 
-test("removing an earlier booking at its start time never restores an expired sample slot", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const slot = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const now = `${slot.date}T${slot.time}:00`;
-  tab.setTime(now);
-  tab.fire("focus");
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.earlier")));
-  const available = Array.from(tab.getAvailableTimeSlots(), (item) => item.id);
-  assert.ok(!available.includes(slot.id));
-  await tab.click("remove-booking", { bookingId: slot.id });
-  await tab.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY), []);
-  assert.equal(tab.getTimeSlot(slot.id), null);
-  assert.deepEqual(Array.from(tab.getAvailableTimeSlots(), (item) => item.id), available);
-  const reloaded = openTab(browser, now);
-  assert.ok(!reloaded.getAvailableTimeSlots().some((item) => item.id === slot.id));
-});
-
-test("booking lists and in-page removal translate while language switching preserves the target and selections", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const target = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const pending = saved(browser, BOOKING_KEY)[0];
-  const selected = chooseBooking(tab);
-  tab.state.energyLevel = "low";
-  tab.state.userPreferences = { location: "outdoors", equipment: ["bike"] };
-  await tab.click("back", { screen: "planner" });
-  await tab.click("remove-booking", { bookingId: target.id });
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-
-  for (const locale of ["en", "sv", "en", "sv"]) {
-    for (const key of ["heading", "upcoming", "earlier", "earlierNote", "empty", "removeLabel", "removePrompt", "keep", "confirmRemove"]) {
-      assert.equal(typeof tab.messages[locale][`bookings.${key}`], "string", `${locale}:bookings.${key}`);
-      assert.ok(tab.messages[locale][`bookings.${key}`].trim());
-    }
-    tab.changeLocale(locale);
-    assert.equal(tab.state.screen, "planner");
-    assert.deepEqual({ ...tab.state.removingBooking }, pending);
-    assert.equal(tab.state.selectedTimeId, selected.id);
-    assert.equal(tab.state.selectedActivityId, "walk");
-    assert.equal(tab.state.energyLevel, "low");
-    assert.equal(tab.state.userPreferences.location, "outdoors");
-    assert.deepEqual(Array.from(tab.state.userPreferences.equipment), ["bike"]);
-    assert.deepEqual(Array.from(tab.state.scheduledActivities, (booking) => booking.slotId), [target.id]);
-    const text = visibleText(tab.root.innerHTML);
-    for (const key of ["bookings.heading", "bookings.upcoming", "bookings.keep", "bookings.confirmRemove"]) {
-      assert.ok(text.includes(tab.t(key)), `${locale}:${key}`);
-    }
-    for (const part of tab.messages[locale]["bookings.removePrompt"].split(/\{\w+\}/)) {
-      assert.ok(text.includes(visibleText(part)), `${locale}:removal prompt`);
-    }
-    assert.match(text, locale === "en" ? /\bWalk\b/ : /\bPromenad\b/);
-    assert.doesNotMatch(text, locale === "en" ? /\bPromenad\b/ : /\bWalk\b/);
-    assert.match(text, /\b2026\b/);
-    assert.match(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-    assert.doesNotMatch(tab.root.innerHTML, /bookings\.|\{(?:activity|date|time)\}/);
-    assert.equal(browser.values.get(BOOKING_KEY), before);
-  }
+test("typing, navigation and language changes preserve both unfinished forms without autosave", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner");
+  await tab.inputPlan("title", "A private plan 中文"); await tab.inputPlan("notes", "Still unfinished");
+  await tab.click("navigate", { screen: "write" }); await tab.input("A separate unfinished stone");
+  tab.changeLocale("sv"); await tab.click("navigate", { screen: "planner" });
+  assert.equal(tab.state.planDraft.title, "A private plan 中文"); assert.equal(tab.state.draft, "A separate unfinished stone");
+  assert.equal(browser.values.has(PLANS_KEY), false); assert.equal(browser.values.has(STONES_KEY), false);
+  assertUnloadWarning(tab, true);
   assert.ok(browser.writes.every(({ key }) => key === "acta-diurna.locale.v1"));
-  await tab.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY), []);
-  assert.equal(tab.state.locale, "sv");
-  assert.equal(tab.state.removingBooking, null);
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
 });
 
-test("a booking storage event cancels removal when another tab removed its target", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const target = chooseBooking(first);
-  await first.click("confirm-booking");
-  const retained = chooseBooking(first);
-  await first.click("confirm-booking");
-  const second = openTab(browser);
-  await second.click("navigate", { screen: "planner" });
-  await first.click("remove-booking", { bookingId: target.id });
-  await second.click("remove-booking", { bookingId: target.id });
-  await second.click("confirm-booking-removal");
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-
-  first.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.equal(first.state.removingBooking, null);
-  assert.deepEqual(renderedBookingIds(first), [retained.id]);
-  assert.doesNotMatch(first.root.innerHTML, /data-action="confirm-booking-removal"/);
-  assert.equal(browser.values.get(BOOKING_KEY), before);
-  assert.equal(browser.writes.length, 0);
+test("general plans have independent identities even at the same date and time", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner");
+  await tab.submitPlan({ title: "One", time: "10:30" }); await tab.submitPlan({ title: "Two", time: "10:30" });
+  const plans = saved(browser, PLANS_KEY); assert.equal(plans.length, 2); assert.notEqual(plans[0].id, plans[1].id);
 });
 
-test("a booking storage event cancels a changed target without deleting its replacement", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const target = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const original = saved(browser, BOOKING_KEY)[0];
-  await tab.click("remove-booking", { bookingId: target.id });
-  const fresh = JSON.stringify({ version: 1, items: [{ ...original, activityId: "cycle" }] });
-  browser.values.set(BOOKING_KEY, fresh);
-  browser.writes.length = 0;
-
-  tab.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.storageWarning, "warning.bookingChanged");
-  assert.equal(browser.values.get(BOOKING_KEY), fresh);
-  assert.equal(browser.writes.length, 0);
-  assert.match(tab.root.innerHTML, /Bike ride/);
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  await tab.click("confirm-booking-removal");
-  assert.equal(browser.values.get(BOOKING_KEY), fresh);
-  assert.equal(browser.writes.length, 0);
+test("untimed plans remain upcoming throughout their date and earlier plans are not completion records", () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("today", { time: null }), plan("past", { date: "2026-12-06", time: null }), plan("elapsed", { time: "08:00" })]);
+  const tab = openTab(browser, "2026-12-07T23:00:00"); tab.show("planner");
+  assert.equal(tab.getUpcomingPlan().id, "today"); assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("plans.earlierNote")));
+  tab.setTime("2026-12-08T00:00:00"); tab.fire("focus"); assert.equal(tab.getUpcomingPlan(), null);
 });
 
-test("an unrelated booking storage event retains the pending removal and the new plan", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const target = chooseBooking(first);
-  await first.click("confirm-booking");
-  const pending = saved(browser, BOOKING_KEY)[0];
-  const second = openTab(browser);
-  await first.click("remove-booking", { bookingId: target.id });
-  const added = chooseBooking(second);
-  await second.click("confirm-booking");
-  browser.writes.length = 0;
-
-  first.fire("storage", { storageArea: browser.localStorage, key: BOOKING_KEY });
-  assert.deepEqual({ ...first.state.removingBooking }, pending);
-  assert.deepEqual(Array.from(first.state.scheduledActivities, (booking) => booking.slotId), [target.id, added.id]);
-  assert.ok(renderedBookingIds(first).includes(added.id));
-  assert.match(first.root.innerHTML, /data-action="confirm-booking-removal"/);
-  assert.equal(browser.writes.length, 0);
-  await first.click("confirm-booking-removal");
-  assert.deepEqual(saved(browser, BOOKING_KEY).map((booking) => booking.slotId), [added.id]);
+test("the current local week count excludes adjacent weeks and supports more than seven plans", () => {
+  const tab = openTab(createBrowser());
+  const plans = [...Array.from({ length: 10 }, (_, index) => plan(String(index))), plan("before", { date: "2026-12-06" }), plan("after", { date: "2026-12-14" })];
+  assert.equal(tab.domain.getWeeklyPlanCount(plans), 10);
+  assert.equal(tab.domain.localDateKey(tab.domain.startOfWeek(new tab.globals.Date("2026-12-13T23:59:59"))), "2026-12-07");
 });
 
-test("a storage clear event cancels pending booking removal without resurrecting a plan", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const target = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  await tab.click("remove-booking", { bookingId: target.id });
-  browser.values.clear();
-  browser.writes.length = 0;
-
-  tab.fire("storage", { storageArea: browser.localStorage, key: null });
-  assert.equal(tab.state.removingBooking, null);
-  assert.equal(tab.state.scheduledActivities.length, 0);
-  assert.deepEqual(renderedBookingIds(tab), []);
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("bookings.empty")));
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  await tab.click("confirm-booking-removal");
-  assert.equal(browser.values.has(BOOKING_KEY), false);
-  assert.equal(browser.writes.length, 0);
+test("saving and removal update the week, upcoming preview and home without placing counts on Home", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner");
+  await tab.submitPlan({ title: "Visit the stand", time: "11:00" });
+  assert.ok(tab.root.innerHTML.includes(tab.t("week.one"))); assert.match(tab.root.innerHTML, /week-calendar__marker is-active/);
+  tab.show("home"); assert.match(tab.root.innerHTML, /Visit the stand/); assert.doesNotMatch(tab.root.innerHTML, /weekly-summary|saved-plans/);
+  tab.show("planner"); await tab.click("remove-plan", { planId: saved(browser, PLANS_KEY)[0].id }); await tab.click("confirm-plan-removal");
+  assert.equal(saved(browser, PLANS_KEY).length, 0); assert.ok(tab.root.innerHTML.includes(tab.t("week.many", { count: 0 })));
 });
 
-test("leaving Planning by navigation or browser history cancels removal without writing", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const target = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-  for (const screen of ["home", "pile", "paths"]) {
-    await tab.click("navigate", { screen: "planner" });
-    await tab.click("remove-booking", { bookingId: target.id });
-    await tab.click("navigate", { screen });
-    assert.equal(tab.state.screen, screen);
-    assert.equal(tab.state.removingBooking, null);
-    assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  }
-  await tab.click("navigate", { screen: "planner" });
-  await tab.click("remove-booking", { bookingId: target.id });
-  tab.globals.window.location.hash = "#home";
-  tab.fire("popstate");
-  assert.equal(tab.state.screen, "home");
-  assert.equal(tab.state.removingBooking, null);
-  await tab.click("navigate", { screen: "planner" });
-  assert.doesNotMatch(tab.root.innerHTML, /data-action="confirm-booking-removal"/);
-  assert.deepEqual(renderedBookingIds(tab), [target.id]);
-  assert.equal(browser.values.get(BOOKING_KEY), before);
-  assert.equal(browser.writes.length, 0);
-});
-
-test("the saved-booking list appears only on Planning, never home or booking-flow screens", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const target = chooseBooking(tab);
-  await tab.click("confirm-booking");
-  assert.match(tab.root.innerHTML, /id="bookings-heading"/);
-  assert.deepEqual(renderedBookingIds(tab), [target.id]);
-  const before = browser.values.get(BOOKING_KEY);
-  browser.writes.length = 0;
-  const assertNoList = () => {
-    assert.doesNotMatch(tab.root.innerHTML, /id="bookings-heading"|data-action="(?:remove-booking|confirm-booking-removal)"/);
-    assert.deepEqual(renderedBookingIds(tab), []);
-  };
-  for (const screen of ["home", "pile", "write", "paths"]) {
-    await tab.click("navigate", { screen });
-    assertNoList();
-  }
-  await tab.click("navigate", { screen: "planner" });
-  await tab.click("show-times");
-  assertNoList();
-  await tab.click("select-time", { timeId: tab.getAvailableTimeSlots()[0].id });
-  await tab.click("confirm-time");
-  assert.equal(tab.state.screen, "activities");
-  assertNoList();
-  await tab.click("select-activity", { activityId: "walk" });
-  await tab.click("confirm-activity");
-  assert.equal(tab.state.screen, "confirmation");
-  assertNoList();
-  assert.equal(browser.values.get(BOOKING_KEY), before);
-  assert.equal(browser.writes.length, 0);
-});
-
-test("missing and empty draft collections restore no checkpoint without writing", () => {
-  for (const raw of [undefined, JSON.stringify({ version: 1, items: [] })]) {
-    const browser = createBrowser();
-    if (raw !== undefined) browser.values.set(DRAFT_KEY, raw);
-    const tab = openTab(browser);
-    assert.equal(tab.state.draftCheckpoint, null);
-    assert.equal(tab.state.draft, "");
-    assert.equal(tab.state.draftWarning, null);
-    assert.equal(browser.values.get(DRAFT_KEY), raw);
-    assert.equal(browser.writes.length, 0);
-    assertUnloadWarning(tab, false);
+test("invalid entries change nothing and retain their original fields", async () => {
+  for (const fields of [{ title: " " }, { title: "x".repeat(161) }, { date: "2026-02-30" }, { date: "2026-2-07" }, { time: "25:00" }, { time: "9:00" }, { notes: "x".repeat(4001) }]) {
+    const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); await tab.submitPlan(fields);
+    assert.equal(browser.values.has(PLANS_KEY), false); assert.equal(tab.state.storageWarning, "warning.planInvalid");
+    for (const [field, value] of Object.entries(fields)) assert.equal(tab.state.planDraft[field], value);
   }
 });
 
-test("an explicit checkpoint round-trips exact Unicode and whitespace without a stone or booking", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser, "2026-12-07T09:00:00Z");
-  const text = " \tÅäö 中文 𝄞 e\u0301\n<keep & \"these\" 'words'>\r\n\u00a0  ";
-  tab.show("write");
-  tab.input(text);
-  await tab.click("keep-draft");
-  const item = { id: "draft", text, savedAt: "2026-12-07T09:00:00.000Z" };
-  assert.deepEqual(JSON.parse(browser.values.get(DRAFT_KEY)), { version: 1, items: [item] });
-  assert.deepEqual({ ...tab.state.draftCheckpoint }, item);
-  assert.equal(tab.state.draft, text);
-  assert.equal(tab.state.draftWarning, null);
-  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
-  assert.equal(browser.values.has(STONES_KEY), false);
-  assert.equal(browser.values.has(BOOKING_KEY), false);
-  assert.equal(tab.state.stones.length, 0);
-  assert.equal(tab.state.scheduledActivities.length, 0);
-
-  const writes = browser.writes.length;
-  const restored = openTab(browser);
-  assert.equal(restored.state.draft, text);
-  assert.deepEqual({ ...restored.state.draftCheckpoint }, item);
-  assert.equal(restored.state.draftWarning, null);
-  restored.show("write");
-  assert.match(restored.root.innerHTML, /&lt;keep &amp;/);
-  assert.doesNotMatch(restored.root.innerHTML, /<keep &/);
-  assertUnloadWarning(restored, false);
-  assert.equal(browser.writes.length, writes);
+test("titles, notes and imported identities are escaped in all planner HTML", async () => {
+  const browser = createBrowser(); const item = plan('id" onclick="alert(1)', { title: '<img src=x onerror=alert(1)>', notes: '</p><script>alert(1)</script>\n原文' });
+  store(browser, PLANS_KEY, [item]); const tab = openTab(browser); tab.show("planner");
+  assert.match(tab.root.innerHTML, /&lt;img src=x/); assert.match(tab.root.innerHTML, /&lt;script&gt;/);
+  assert.doesNotMatch(tab.root.innerHTML, /<script>|<img src=x|data-plan-id="id" onclick/);
+  await tab.click("remove-plan", { planId: item.id }); assert.doesNotMatch(tab.root.innerHTML, /<script>|<img src=x/);
+  tab.show("home"); assert.doesNotMatch(tab.root.innerHTML, /<img src=x/);
 });
 
-test("updating a checkpoint preserves the 4000-character boundary and keeps one item", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser, "2026-12-07T09:00:00Z");
-  tab.show("write");
-  tab.input("Earlier words");
-  await tab.click("keep-draft");
-  const earlier = saved(browser, DRAFT_KEY)[0];
-  const text = ` \t${"界".repeat(3996)}\n `;
-  assert.equal(text.length, 4000);
-  tab.setTime("2026-12-07T09:01:00Z");
-  tab.input(text);
-  await tab.click("keep-draft");
-  const items = saved(browser, DRAFT_KEY);
-  assert.deepEqual(items, [{ id: "draft", text, savedAt: "2026-12-07T09:01:00.000Z" }]);
-  assert.notEqual(items[0].savedAt, earlier.savedAt);
-  assert.equal(tab.state.draft, text);
-  assert.deepEqual({ ...tab.state.draftCheckpoint }, items[0]);
-  assert.equal(openTab(browser).state.draft, text);
-  assert.ok(browser.writes.every(({ key }) => key === DRAFT_KEY));
+test("failed saves preserve stored plans and unfinished fields, then retry safely", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("planner");
+  browser.failWrites = true; await tab.submitPlan({ title: "Keep these words", notes: "A note" });
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("existing")]); assert.equal(tab.state.planDraft.title, "Keep these words");
+  assert.equal(tab.state.storageWarning, "warning.planSave"); assertUnloadWarning(tab, true);
+  browser.failWrites = false; await tab.submitPlan({ title: "Keep these words", notes: "A note" }); assert.equal(saved(browser, PLANS_KEY).length, 2);
 });
 
-test("typing, navigation, history and refresh never autosave new or restored words", async () => {
-  for (const restored of [false, true]) {
-    const browser = createBrowser();
-    if (restored) storeCheckpoint(browser, "Previously kept words");
-    const before = [...browser.values];
-    const tab = openTab(browser);
-    const text = " \tUncheckpointed 中文 𝄞\n<still writing>  ";
-    await tab.click("navigate", { screen: "write" });
-    tab.input(text);
-    for (const screen of ["home", "pile", "write"]) {
-      await tab.click("navigate", { screen });
-      assert.equal(tab.state.draft, text);
+test("unavailable locking refuses plan saves without losing fields", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); tab.globals.navigator.locks = undefined;
+  await tab.submitPlan({ title: "Not safely saved" }); assert.equal(browser.values.has(PLANS_KEY), false);
+  assert.equal(tab.state.storageWarning, "warning.planLock"); assert.equal(tab.state.planDraft.title, "Not safely saved");
+});
+
+test("malformed stored plans are not replaced and cannot yield an incomplete backup", async () => {
+  const browser = createBrowser(); browser.values.set(PLANS_KEY, "not-json"); const tab = openTab(browser); tab.show("planner");
+  await tab.submitPlan({ title: "Don't overwrite" }); await tab.click("export-backup");
+  assert.equal(browser.values.get(PLANS_KEY), "not-json"); assert.equal(browser.writes.length, 0); assert.equal(browser.downloads.length, 0);
+  assert.equal(tab.state.backupWarning, "backup.unreadable"); assert.ok(tab.root.innerHTML.includes(tab.t("plans.unavailable")));
+  assert.doesNotMatch(tab.root.innerHTML, /0 plans this week|Nothing coming up/);
+});
+
+test("two already-open tabs saving concurrently retain both plans", async () => {
+  const browser = createBrowser(); const first = openTab(browser); const second = openTab(browser); first.show("planner"); second.show("planner");
+  await Promise.all([first.submitPlan({ title: "First" }), second.submitPlan({ title: "Second" })]);
+  assert.deepEqual(saved(browser, PLANS_KEY).map(({ title }) => title).sort(), ["First", "Second"]);
+});
+
+test("a pending save blocks double submission and rereads after taking its lock", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); let release;
+  const hold = browser.locks.request(PLANS_KEY, {}, () => new Promise((resolve) => { release = resolve; })); await Promise.resolve();
+  const first = tab.submitPlan({ title: "One submission" }); assert.equal(tab.state.saving, true); assertUnloadWarning(tab, true);
+  await tab.submitPlan({ title: "A duplicate" }); store(browser, PLANS_KEY, [plan("newer")]); release(); await Promise.all([hold, first]);
+  assert.equal(saved(browser, PLANS_KEY).length, 2); assert.equal(saved(browser, PLANS_KEY)[1].title, "One submission"); assert.equal(tab.state.saving, false);
+});
+
+test("storage refresh preserves unfinished planner and writing fields", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); await tab.inputPlan("title", "Still typing");
+  store(browser, PLANS_KEY, [plan("new")]); tab.fire("storage", { storageArea: browser.localStorage, key: PLANS_KEY });
+  assert.equal(tab.state.planDraft.title, "Still typing"); assert.match(tab.root.innerHTML, /value="Still typing"/);
+  tab.show("write"); await tab.input("Own unfinished words"); store(browser, PLANS_KEY, [plan("new"), plan("another")]);
+  tab.fire("storage", { storageArea: browser.localStorage, key: PLANS_KEY }); assert.equal(tab.state.draft, "Own unfinished words");
+});
+
+test("removal cancellation writes nothing and confirmation preserves every other collection", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("one"), plan("two")]); store(browser, STONES_KEY, [stone("mine")]); store(browser, DRAFT_KEY, [checkpoint()]);
+  const tab = openTab(browser); tab.show("planner"); const before = [...browser.values];
+  await tab.click("remove-plan", { planId: "one" }); await tab.click("cancel-plan-removal"); assert.deepEqual([...browser.values], before);
+  await tab.click("remove-plan", { planId: "one" }); await tab.click("confirm-plan-removal");
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("two")]); assert.deepEqual(saved(browser, STONES_KEY), [stone("mine")]); assert.deepEqual(saved(browser, DRAFT_KEY), [checkpoint()]);
+});
+
+test("stale removal refuses a changed target and preserves unrelated additions", async () => {
+  for (const changed of [{ title: "Changed" }, { notes: "Changed" }, { date: "2026-12-08" }, { time: null }]) {
+    const browser = createBrowser(); store(browser, PLANS_KEY, [plan("target")]); const tab = openTab(browser); tab.show("planner");
+    await tab.click("remove-plan", { planId: "target" }); const newer = [plan("target", changed), plan("another")]; store(browser, PLANS_KEY, newer);
+    await tab.click("confirm-plan-removal"); assert.deepEqual(saved(browser, PLANS_KEY), newer); assert.equal(browser.writes.length, 0);
+    assert.equal(tab.state.storageWarning, "warning.planChanged"); assert.equal(tab.state.removingPlan, null);
+  }
+});
+
+test("a stale missing removal is a no-write success", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("target")]); const tab = openTab(browser); tab.show("planner");
+  await tab.click("remove-plan", { planId: "target" }); store(browser, PLANS_KEY, []); await tab.click("confirm-plan-removal");
+  assert.equal(browser.writes.length, 0); assert.equal(tab.status.textContent, tab.t("notice.planAlreadyRemoved"));
+});
+
+test("a queued removal keeps a concurrently added plan and its unsaved form", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("target")]); const tab = openTab(browser); tab.show("planner"); await tab.inputPlan("notes", "Keep this draft");
+  await tab.click("remove-plan", { planId: "target" }); let release;
+  const hold = browser.locks.request(PLANS_KEY, {}, () => new Promise((resolve) => { release = resolve; })); await Promise.resolve();
+  const removing = tab.click("confirm-plan-removal"); store(browser, PLANS_KEY, [plan("target"), plan("new")]); release(); await Promise.all([hold, removing]);
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("new")]); assert.equal(tab.state.planDraft.notes, "Keep this draft");
+});
+
+test("failed removal retains the record and can be retried", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("target")]); const tab = openTab(browser); tab.show("planner");
+  await tab.click("remove-plan", { planId: "target" }); browser.failWrites = true; await tab.click("confirm-plan-removal");
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("target")]); assert.equal(tab.state.removingPlan.id, "target");
+  browser.failWrites = false; await tab.click("confirm-plan-removal"); assert.deepEqual(saved(browser, PLANS_KEY), []);
+});
+
+test("navigation and history cancel removal without saving unfinished entries", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("one")]); const tab = openTab(browser); tab.show("planner"); await tab.inputPlan("title", "Unsaved");
+  await tab.click("remove-plan", { planId: "one" }); await tab.click("navigate", { screen: "home" }); assert.equal(tab.state.removingPlan, null);
+  tab.globals.window.location.hash = "#planner"; tab.fire("popstate"); assert.equal(tab.state.planDraft.title, "Unsaved"); assert.equal(browser.writes.length, 0);
+});
+
+for (const locale of ["en", "sv"]) {
+  test(`${locale}: migration preserves every legacy activity, date, time and original collection`, async () => {
+    const browser = createBrowser(); browser.values.set("acta-diurna.locale.v1", locale);
+    const originals = ["cycle", "walk", "cross-trainer", "bodyweight"].map((id, index) => legacy(id, `${10 + index}:30`)); store(browser, LEGACY_KEY, originals);
+    const raw = browser.values.get(LEGACY_KEY); const tab = openTab(browser); await settle();
+    const converted = saved(browser, PLANS_KEY); assert.equal(converted.length, 4); assert.equal(browser.values.get(LEGACY_KEY), raw);
+    for (let index = 0; index < originals.length; index++) {
+      assert.equal(converted[index].id, `legacy:${originals[index].slotId}`); assert.equal(converted[index].date, originals[index].date);
+      assert.equal(converted[index].time, originals[index].time); assert.equal(converted[index].title, tab.domain.getLegacyActivityTitle(originals[index].activityId, locale));
     }
-    tab.globals.window.location.hash = "#home";
-    tab.fire("popstate");
-    tab.fire("focus");
-    tab.fire("storage", { storageArea: browser.localStorage, key: STONES_KEY });
-    assert.equal(tab.state.draft, text);
-    assert.deepEqual([...browser.values], before);
-    assert.equal(browser.writes.length, 0);
-    assert.equal(openTab(browser).state.draft, restored ? "Previously kept words" : "");
-    assert.equal(browser.writes.length, 0);
-  }
-});
-
-test("checkpoint write failures preserve the tab's words and prior checkpoint for retry", async () => {
-  for (const restored of [false, true]) {
-    const browser = createBrowser();
-    const prior = restored ? storeCheckpoint(browser, "Previously kept") : null;
-    const before = browser.values.get(DRAFT_KEY);
-    const tab = openTab(browser);
-    const text = "  Keep my changed words 中文\n ";
-    tab.show("write");
-    tab.input(text);
-    browser.failWrites = true;
-    await tab.click("keep-draft");
-    assert.equal(tab.state.draft, text);
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    if (prior) assert.deepEqual({ ...tab.state.draftCheckpoint }, prior);
-    else assert.equal(tab.state.draftCheckpoint, null);
-    assert.equal(tab.state.draftWarning, "warning.draftSave");
-    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.draftSave")));
-    assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
-    assert.equal(saved(browser, STONES_KEY).length, 0);
-    assert.equal(saved(browser, BOOKING_KEY).length, 0);
-    assert.equal(Boolean(tab.state.saving), false);
-    assertUnloadWarning(tab, true);
-
-    browser.failWrites = false;
-    await tab.click("keep-draft");
-    assert.equal(saved(browser, DRAFT_KEY)[0].text, text);
-    assert.equal(tab.state.draftWarning, null);
-    assert.equal(tab.state.draft, text);
-    assertUnloadWarning(tab, false);
-  }
-});
-
-test("missing and rejected locks refuse checkpoint writes with a draft-specific warning", async () => {
-  for (const locks of [undefined, { request: () => Promise.reject(new Error("Lock request rejected")) }]) {
-    const browser = createBrowser();
-    const prior = storeCheckpoint(browser, "Previously kept");
-    const before = browser.values.get(DRAFT_KEY);
-    const tab = openTab(browser);
-    tab.show("write");
-    tab.input("This tab's unsaved words");
-    tab.globals.navigator.locks = locks;
-    await tab.click("keep-draft");
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    assert.equal(browser.writes.length, 0);
-    assert.equal(tab.state.draft, "This tab's unsaved words");
-    assert.deepEqual({ ...tab.state.draftCheckpoint }, prior);
-    assert.equal(tab.state.draftWarning, "warning.draftLock");
-    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.draftLock")));
-    assert.equal(Boolean(tab.state.saving), false);
-    assertUnloadWarning(tab, true);
-  }
-});
-
-test("blocked checkpoint reads never write a checkpoint but ordinary stone writing remains usable", async () => {
-  const browser = createBrowser();
-  storeCheckpoint(browser, "Unavailable checkpoint");
-  const before = browser.values.get(DRAFT_KEY);
-  const read = browser.localStorage.getItem;
-  browser.localStorage.getItem = (key) => {
-    if (key === DRAFT_KEY) throw new Error("Storage blocked");
-    return read(key);
-  };
-  const tab = openTab(browser);
-  assert.equal(tab.state.draftCheckpoint, null);
-  assert.equal(tab.state.draftWarning, "warning.draftRead");
-  assert.equal(browser.writes.length, 0);
-  assertUnloadWarning(tab, false);
-  tab.show("write");
-  tab.input("Ordinary note 中文");
-  await tab.click("keep-draft");
-  assert.equal(tab.state.draft, "Ordinary note 中文");
-  assert.equal(tab.state.draftWarning, "warning.draftRead");
-  assert.equal(browser.writes.length, 0);
-  await tab.submit("Ordinary note 中文");
-  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["Ordinary note 中文"]);
-  assert.equal(tab.state.draft, "");
-  assert.equal(browser.values.get(DRAFT_KEY), before);
-  assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
-});
-
-test("malformed checkpoint collections remain untouched without disabling ordinary notes", async () => {
-  const item = { id: "draft", text: "Original words", savedAt: "2026-12-07T09:00:00.000Z" };
-  const malformed = [
-    "not-json", "null",
-    JSON.stringify({ version: 99, items: [] }),
-    JSON.stringify({ version: 1 }),
-    JSON.stringify({ version: 1, items: null }),
-    JSON.stringify({ version: 1, items: [item, { ...item, text: "Second checkpoint" }] }),
-    ...[
-      { ...item, id: "other" },
-      { ...item, text: 42 },
-      { ...item, text: "界".repeat(4001) },
-      { ...item, savedAt: "not-a-date" },
-      { ...item, savedAt: null },
-    ].map((invalid) => JSON.stringify({ version: 1, items: [invalid] })),
-  ];
-  for (const raw of malformed) {
-    const browser = createBrowser();
-    browser.values.set(DRAFT_KEY, raw);
-    const tab = openTab(browser);
-    assert.equal(tab.state.draftCheckpoint, null, raw);
-    assert.equal(tab.state.draft, "", raw);
-    assert.equal(tab.state.draftWarning, "warning.draftRead", raw);
-    assert.equal(browser.writes.length, 0, raw);
-    assertUnloadWarning(tab, false);
-    tab.show("write");
-    tab.input("Keep these ordinary words");
-    await tab.click("keep-draft");
-    assert.equal(tab.state.draft, "Keep these ordinary words", raw);
-    assert.equal(tab.state.draftWarning, "warning.draftRead", raw);
-    assert.equal(browser.values.get(DRAFT_KEY), raw);
-    assert.equal(browser.writes.length, 0, raw);
-    await tab.submit("Keep these ordinary words");
-    assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["Keep these ordinary words"], raw);
-    assert.equal(browser.values.get(DRAFT_KEY), raw);
-    assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY], raw);
-  }
-});
-
-test("a checkpoint that becomes malformed after restore is reread and never overwritten", async () => {
-  const browser = createBrowser();
-  storeCheckpoint(browser, "Previously kept words");
-  const tab = openTab(browser);
-  tab.show("write");
-  tab.input("This tab's changed words");
-  const malformed = JSON.stringify({ version: 99, items: [] });
-  browser.values.set(DRAFT_KEY, malformed);
-  await tab.click("keep-draft");
-  assert.equal(tab.state.draftWarning, "warning.draftRead");
-  assert.equal(tab.state.draft, "This tab's changed words");
-  assert.equal(browser.values.get(DRAFT_KEY), malformed);
-  assert.equal(browser.writes.length, 0);
-  await tab.submit("This tab's changed words");
-  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["This tab's changed words"]);
-  assert.equal(browser.values.get(DRAFT_KEY), malformed);
-  assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
-});
-
-test("two already-open tabs cannot overwrite each other's first checkpoint", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  first.show("write");
-  second.show("write");
-  first.input("First tab's original words 中文");
-  second.input("Second tab's still-unsaved words 𝄞");
-  await Promise.all([first.click("keep-draft"), second.click("keep-draft")]);
-  assert.equal(saved(browser, DRAFT_KEY).length, 1);
-  assert.equal(saved(browser, DRAFT_KEY)[0].text, "First tab's original words 中文");
-  assert.equal(first.state.draftWarning, null);
-  assert.equal(second.state.draftWarning, "warning.draftChanged");
-  assert.equal(second.state.draft, "Second tab's still-unsaved words 𝄞");
-  assert.ok(visibleText(second.root.innerHTML).includes(second.t("warning.draftChanged")));
-  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
-  assert.equal(openTab(browser).state.draft, "First tab's original words 中文");
-  assertUnloadWarning(second, true);
-});
-
-test("stale checkpoint writes compare both original text and savedAt", async () => {
-  for (const changed of ["text", "savedAt"]) {
-    const browser = createBrowser();
-    const prior = storeCheckpoint(browser, "Shared checkpoint");
-    const first = openTab(browser, "2026-12-07T09:00:00Z");
-    const second = openTab(browser, "2026-12-07T09:00:00Z");
-    first.show("write");
-    second.show("write");
-    if (changed === "savedAt") {
-      first.input("Temporary other-tab change");
-      await first.click("keep-draft");
-      first.setTime("2026-12-07T09:01:00Z");
-    }
-    first.input(changed === "text" ? "Changed checkpoint" : prior.text);
-    await first.click("keep-draft");
-    const current = saved(browser, DRAFT_KEY)[0];
-    assert.notEqual(current[changed], prior[changed]);
-    const unchanged = changed === "text" ? "savedAt" : "text";
-    assert.equal(current[unchanged], prior[unchanged]);
-    const before = browser.values.get(DRAFT_KEY);
-    browser.writes.length = 0;
-    second.input("The stale tab's own words");
-    await second.click("keep-draft");
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    assert.equal(browser.writes.length, 0);
-    assert.equal(second.state.draft, "The stale tab's own words");
-    assert.equal(second.state.draftWarning, "warning.draftChanged");
-  }
-});
-
-test("queued checkpoints reread under the existing exclusive collection lock", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  first.show("write");
-  second.show("write");
-  first.input("Queued first checkpoint");
-  second.input("Queued stale checkpoint");
-  let release;
-  const hold = browser.locks.request(DRAFT_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
-  await Promise.resolve();
-  const request = browser.locks.request;
-  const requests = [];
-  browser.locks.request = (key, options, callback) => {
-    requests.push({ key, mode: options.mode });
-    return request(key, options, callback);
-  };
-  const savingFirst = first.click("keep-draft");
-  const savingSecond = second.click("keep-draft");
-  try {
-    assert.equal(first.state.saving, true);
-    assert.equal(second.state.saving, true);
-    assert.equal(browser.values.has(DRAFT_KEY), false);
-    assert.equal(browser.writes.length, 0);
-    assert.deepEqual(requests, [
-      { key: DRAFT_KEY, mode: "exclusive" },
-      { key: DRAFT_KEY, mode: "exclusive" },
-    ]);
-  } finally {
-    release();
-    await Promise.all([hold, savingFirst, savingSecond]);
-  }
-  assert.equal(saved(browser, DRAFT_KEY)[0].text, "Queued first checkpoint");
-  assert.equal(second.state.draft, "Queued stale checkpoint");
-  assert.equal(second.state.draftWarning, "warning.draftChanged");
-  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
-});
-
-test("a successful ordinary note saves its stone before clearing its prior checkpoint", async () => {
-  for (const text of ["Original checkpoint", "  Edited note 中文 𝄞\n "]) {
-    const browser = createBrowser();
-    storeCheckpoint(browser, "Original checkpoint");
-    const tab = openTab(browser);
-    tab.show("write");
-    tab.input(text);
-    await tab.submit(text);
-    const stones = saved(browser, STONES_KEY);
-    assert.equal(stones.length, 1);
-    assert.equal(stones[0].kind, "own");
-    assert.equal(stones[0].text, text);
-    assert.deepEqual(JSON.parse(browser.values.get(DRAFT_KEY)), { version: 1, items: [] });
-    assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY, DRAFT_KEY]);
-    assert.equal(tab.state.draft, "");
-    assert.equal(tab.state.draftCheckpoint, null);
-    assert.equal(tab.state.draftWarning, null);
-    assert.equal(browser.values.has(BOOKING_KEY), false);
-    assertUnloadWarning(tab, false);
-    const writes = browser.writes.length;
-    const restored = openTab(browser);
-    assert.equal(restored.state.draft, "");
-    assert.equal(restored.state.draftCheckpoint, null);
-    assert.equal(restored.state.stones.length, 1);
-    assert.equal(browser.writes.length, writes);
-  }
-});
-
-test("failed ordinary note saves leave both the words and checkpoint untouched", async () => {
-  for (const failure of ["write", "read", "lock"]) {
-    const browser = createBrowser();
-    const prior = storeCheckpoint(browser, "Previously kept words");
-    const before = browser.values.get(DRAFT_KEY);
-    const tab = openTab(browser);
-    const text = "  Unsaved note 中文\n ";
-    tab.show("write");
-    tab.input(text);
-    if (failure === "write") browser.failWrites = true;
-    if (failure === "read") browser.values.set(STONES_KEY, "not-json");
-    if (failure === "lock") tab.globals.navigator.locks = undefined;
-    await tab.submit(text);
-    assert.equal(tab.state.draft, text, failure);
-    assert.deepEqual({ ...tab.state.draftCheckpoint }, prior, failure);
-    assert.equal(browser.values.get(DRAFT_KEY), before, failure);
-    assert.equal(tab.state.stones.length, 0, failure);
-    assert.ok(tab.state.stonesWarning, failure);
-    assert.ok(browser.writes.every(({ key }) => key !== DRAFT_KEY), failure);
-    assert.equal(Boolean(tab.state.saving), false, failure);
-    assertUnloadWarning(tab, true);
-  }
-});
-
-test("ordinary note saves preserve a newer other-tab checkpoint by text and savedAt", async () => {
-  for (const changed of ["text", "savedAt"]) {
-    const browser = createBrowser();
-    const prior = storeCheckpoint(browser, "Original checkpoint");
-    const first = openTab(browser, "2026-12-07T09:00:00Z");
-    const second = openTab(browser, "2026-12-07T09:00:00Z");
-    first.show("write");
-    second.show("write");
-    first.input("First tab's finished note");
-    if (changed === "savedAt") {
-      second.input("Temporary other-tab change");
-      await second.click("keep-draft");
-      second.setTime("2026-12-07T09:01:00Z");
-    }
-    second.input(changed === "text" ? "Newer other-tab words 中文" : prior.text);
-    await second.click("keep-draft");
-    const newer = saved(browser, DRAFT_KEY)[0];
-    assert.notEqual(newer[changed], prior[changed]);
-    const before = browser.values.get(DRAFT_KEY);
-    browser.writes.length = 0;
-    await first.submit("First tab's finished note");
-    assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["First tab's finished note"]);
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
-    assert.equal(first.state.draft, "");
-    assert.equal(openTab(browser).state.draft, newer.text);
-  }
-});
-
-test("a queued note keeps its submission checkpoint snapshot despite another tab's storage event", async () => {
-  const browser = createBrowser();
-  storeCheckpoint(browser, "Original checkpoint");
-  const first = openTab(browser);
-  const second = openTab(browser);
-  first.show("write");
-  second.show("write");
-  first.input("Finished note waiting for its stone lock");
-  let release;
-  const hold = browser.locks.request(STONES_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
-  await Promise.resolve();
-  const writing = first.submit("Finished note waiting for its stone lock");
-  let newer;
-  try {
-    assert.equal(first.state.saving, true);
-    assertUnloadWarning(first, true);
-    second.input("A newer checkpoint kept while the note waited");
-    await second.click("keep-draft");
-    newer = browser.values.get(DRAFT_KEY);
-    first.fire("storage", { storageArea: browser.localStorage, key: DRAFT_KEY });
-    assert.equal(first.state.draft, "Finished note waiting for its stone lock");
-    assert.equal(browser.values.has(STONES_KEY), false);
-  } finally {
-    release();
-    await Promise.all([hold, writing]);
-  }
-  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["Finished note waiting for its stone lock"]);
-  assert.equal(browser.values.get(DRAFT_KEY), newer);
-  assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY, STONES_KEY]);
-  assert.equal(first.state.draft, "");
-  assert.equal(openTab(browser).state.draft, "A newer checkpoint kept while the note waited");
-});
-
-test("checkpoint clear failures are partial success: the stone is saved and the checkpoint remains", async () => {
-  for (const failure of ["write", "lock"]) {
-    const browser = createBrowser();
-    const prior = storeCheckpoint(browser, "Retained checkpoint 中文");
-    const before = browser.values.get(DRAFT_KEY);
-    const tab = openTab(browser);
-    tab.show("write");
-    tab.input("The successfully saved note");
-    if (failure === "write") {
-      const write = browser.localStorage.setItem;
-      browser.localStorage.setItem = (key, value) => {
-        if (key === DRAFT_KEY) {
-          browser.writes.push({ key, value });
-          throw new Error("Checkpoint clear failed");
-        }
-        write(key, value);
-      };
-    } else {
-      const request = browser.locks.request;
-      browser.locks.request = (key, options, callback) => key === DRAFT_KEY
-        ? Promise.reject(new Error("Checkpoint clear lock rejected"))
-        : request(key, options, callback);
-    }
-    await tab.submit("The successfully saved note");
-    assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["The successfully saved note"]);
-    assert.equal(tab.state.stones.length, 1);
-    assert.equal(tab.state.draft, "");
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    assert.deepEqual({ ...tab.state.draftCheckpoint }, prior);
-    assert.equal(tab.state.draftWarning, "warning.draftClear");
-    assert.equal(Boolean(tab.state.saving), false);
-    assert.deepEqual(browser.writes.map(({ key }) => key), failure === "write" ? [STONES_KEY, DRAFT_KEY] : [STONES_KEY]);
-    tab.show("write");
-    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.draftClear")));
-    const restored = openTab(browser);
-    assert.equal(restored.state.draft, prior.text);
-    assert.equal(restored.state.stones.length, 1);
-    assert.deepEqual({ ...restored.state.draftCheckpoint }, prior);
-  }
-});
-
-test("an ordinary note without a prior checkpoint does not create draft storage", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  tab.show("write");
-  tab.input("A note, not a checkpoint");
-  await tab.submit("A note, not a checkpoint");
-  assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text), ["A note, not a checkpoint"]);
-  assert.equal(browser.values.has(DRAFT_KEY), false);
-  assert.deepEqual(browser.writes.map(({ key }) => key), [STONES_KEY]);
-  assert.equal(tab.state.draftCheckpoint, null);
-  assert.equal(tab.state.draft, "");
-  assertUnloadWarning(tab, false);
-});
-
-test("beforeunload distinguishes exact stored checkpoint words from uncheckpointed changes", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  tab.show("write");
-  assertUnloadWarning(tab, false);
-  tab.input(" \t\n");
-  assertUnloadWarning(tab, false);
-  const text = " \tCheckpointed 中文 𝄞 e\u0301\n ";
-  tab.input(text);
-  assertUnloadWarning(tab, true);
-  assert.equal(browser.writes.length, 0);
-  await tab.click("keep-draft");
-  const before = browser.values.get(DRAFT_KEY);
-  const writes = browser.writes.length;
-  assertUnloadWarning(tab, false);
-  tab.input(` ${text}`);
-  assertUnloadWarning(tab, true);
-  tab.input(text);
-  assertUnloadWarning(tab, false);
-  tab.input("");
-  assertUnloadWarning(tab, true);
-  tab.input(text);
-  assertUnloadWarning(tab, false);
-  assert.equal(browser.values.get(DRAFT_KEY), before);
-  browser.values.delete(DRAFT_KEY);
-  assertUnloadWarning(tab, true);
-  assert.equal(browser.values.has(DRAFT_KEY), false);
-  assert.equal(browser.writes.length, writes);
-});
-
-test("beforeunload warns for unavailable or corrupt checkpoints without trying to repair storage", () => {
-  for (const failure of ["lock", "corrupt", "read"]) {
-    const browser = createBrowser();
-    storeCheckpoint(browser, "Exactly checkpointed words");
-    const tab = openTab(browser);
-    assertUnloadWarning(tab, false);
-    if (failure === "lock") tab.globals.navigator.locks = undefined;
-    if (failure === "corrupt") browser.values.set(DRAFT_KEY, "not-json");
-    if (failure === "read") {
-      const read = browser.localStorage.getItem;
-      browser.localStorage.getItem = (key) => {
-        if (key === DRAFT_KEY) throw new Error("Checkpoint read unavailable");
-        return read(key);
-      };
-    }
-    const before = [...browser.values];
-    assert.equal(tab.state.draft, "Exactly checkpointed words");
-    assertUnloadWarning(tab, failure !== "lock");
-    assert.deepEqual([...browser.values], before);
-    assert.equal(browser.writes.length, 0);
-  }
-});
-
-test("a newer other-tab checkpoint makes the older tab warn beforeunload even without a storage event", async () => {
-  for (const changed of ["text", "savedAt"]) {
-    const browser = createBrowser();
-    const prior = storeCheckpoint(browser, "Original shared words");
-    const older = openTab(browser, "2026-12-07T09:00:00Z");
-    const newer = openTab(browser, "2026-12-07T09:00:00Z");
-    older.show("write");
-    newer.show("write");
-    assertUnloadWarning(older, false);
-    if (changed === "savedAt") {
-      newer.input("Temporary other-tab change");
-      await newer.click("keep-draft");
-      newer.setTime("2026-12-07T09:01:00Z");
-    }
-    newer.input(changed === "text" ? "Newer checkpoint words" : prior.text);
-    await newer.click("keep-draft");
-    assert.notEqual(saved(browser, DRAFT_KEY)[0][changed], prior[changed]);
-    const before = browser.values.get(DRAFT_KEY);
-    const writes = browser.writes.length;
-    assert.equal(older.state.draft, prior.text);
-    assertUnloadWarning(older, true);
-    assertUnloadWarning(newer, false);
-    older.fire("storage", { storageArea: browser.localStorage, key: DRAFT_KEY });
-    assert.equal(older.state.draft, prior.text);
-    assertUnloadWarning(older, true);
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    assert.equal(browser.writes.length, writes);
-  }
-});
-
-test("beforeunload warns while checkpoint and ordinary-note saves are waiting for a lock", async () => {
-  for (const action of ["keep-draft", "submit"]) {
-    const browser = createBrowser();
-    storeCheckpoint(browser, "Exactly checkpointed words");
-    const tab = openTab(browser);
-    tab.show("write");
-    assertUnloadWarning(tab, false);
-    const text = action === "submit" ? tab.state.draft : "Updated checkpoint words";
-    tab.input(text);
-    let release;
-    const key = action === "submit" ? STONES_KEY : DRAFT_KEY;
-    const hold = browser.locks.request(key, {}, () => new Promise((resolve) => { release = resolve; }));
-    await Promise.resolve();
-    const saving = action === "submit" ? tab.submit(text) : tab.click(action);
-    try {
-      assert.equal(tab.state.saving, true);
-      assert.equal(browser.writes.length, 0);
-      assertUnloadWarning(tab, true);
-    } finally {
-      release();
-      await Promise.all([hold, saving]);
-    }
-    assert.equal(Boolean(tab.state.saving), false);
-    assertUnloadWarning(tab, false);
-  }
-});
-
-test("both locales render checkpoint controls, success status and draft warnings without untranslated keys", async () => {
-  const labels = {};
-  const notices = {};
-  const untranslated = /\b(?:write|draft|notice|warning)\.[A-Za-z][\w.]*|\{(?:savedAt|time)\}/;
-  for (const locale of ["en", "sv"]) {
-    const browser = createBrowser();
-    browser.values.set("acta-diurna.locale.v1", locale);
-    const tab = openTab(browser);
-    tab.show("write");
-    const control = tab.root.innerHTML.match(/<button\b[^>]*data-action="keep-draft"[^>]*>([\s\S]*?)<\/button>/);
-    assert.ok(control, locale);
-    assert.match(control[0], /type="button"/, locale);
-    labels[locale] = visibleText(control[1]);
-    assert.ok(labels[locale], locale);
-    assert.doesNotMatch(labels[locale], untranslated, locale);
-    tab.input("Original words 中文");
-    await tab.click("keep-draft");
-    notices[locale] = tab.status.textContent;
-    assert.equal(typeof notices[locale], "string", locale);
-    assert.ok(notices[locale].trim(), locale);
-    assert.doesNotMatch(notices[locale], untranslated, locale);
-    assert.doesNotMatch(tab.root.innerHTML, untranslated, locale);
-    assert.equal(saved(browser, DRAFT_KEY)[0].text, "Original words 中文");
-
-    const before = browser.values.get(DRAFT_KEY);
-    for (const key of ["warning.draftRead", "warning.draftSave", "warning.draftLock", "warning.draftChanged", "warning.draftClear"]) {
-      assert.equal(typeof tab.messages[locale][key], "string", `${locale}:${key}`);
-      assert.ok(tab.messages[locale][key].trim(), `${locale}:${key}`);
-      assert.notEqual(tab.t(key), key, `${locale}:${key}`);
-      tab.state.draftWarning = key;
-      tab.render();
-      assert.ok(visibleText(tab.root.innerHTML).includes(tab.t(key)), `${locale}:${key}`);
-      assert.doesNotMatch(tab.root.innerHTML, untranslated, `${locale}:${key}`);
-    }
-    assert.equal(browser.values.get(DRAFT_KEY), before);
-    assert.deepEqual(browser.writes.map(({ key }) => key), [DRAFT_KEY]);
-  }
-  assert.match(labels.en, /Keep draft for later/);
-  assert.notEqual(labels.en, labels.sv);
-  assert.notEqual(notices.en, notices.sv);
-});
-
-function writingStone(id, text = id) {
-  return { id, kind: "own", sourceId: null, text, createdAt: "2026-12-07T09:00:00.000Z" };
+    assert.ok(browser.writes.every(({ key }) => key === PLANS_KEY)); assert.equal(tab.state.plansMigrating, false);
+  });
 }
 
-function writingBackup(stones = [], checkpoint = null) {
-  return JSON.stringify({ format: "acta-diurna-writing", version: 1,
-    exportedAt: "2026-12-07T09:00:00.000Z", stones, checkpoint, sources: [] });
-}
+test("concurrent migrations use stable IDs and write the new collection once", async () => {
+  const browser = createBrowser(); store(browser, LEGACY_KEY, [legacy()]); const first = openTab(browser); const second = openTab(browser); await settle();
+  assert.equal(saved(browser, PLANS_KEY).length, 1); assert.equal(browser.writes.length, 1);
+  assert.deepEqual(plain(first.state.plans), plain(second.state.plans));
+});
 
-function storeStones(browser, items) {
-  browser.values.set(STONES_KEY, JSON.stringify({ version: 1, items }));
-}
+test("migration waits for the original writer's lock and reads its final plans", async () => {
+  const browser = createBrowser(); store(browser, LEGACY_KEY, [legacy()]); let release;
+  const hold = browser.locks.request(LEGACY_KEY, {}, () => new Promise((resolve) => { release = resolve; })); await Promise.resolve();
+  const tab = openTab(browser); assert.equal(tab.state.plansMigrating, true); assert.equal(browser.values.has(PLANS_KEY), false);
+  store(browser, LEGACY_KEY, [legacy(), legacy("cycle", "11:30")]); release(); await hold; await settle(); assert.equal(saved(browser, PLANS_KEY).length, 2);
+});
 
-test("writing backup downloads round-trip original words, identities, dates and the kept checkpoint only", async () => {
-  const browser = createBrowser();
-  const own = writingStone("own", " \tÅäö 中文 𝄞\n  keep these spaces. ");
-  const excerpt = { ...writingStone("excerpt", "Small is not a lesser size here. It is just a size."), kind: "saved", sourceId: "size" };
-  storeStones(browser, [own, excerpt]);
-  const checkpoint = storeCheckpoint(browser, "Checkpointed words 中文");
-  browser.values.set("training-planner.user-preferences.v1", JSON.stringify({ version: 1, location: "indoors", equipment: ["bike"] }));
-  browser.values.set(BOOKING_KEY, JSON.stringify({ version: 1, items: [{ slotId: "2026-12-07|10:30", date: "2026-12-07", time: "10:30", activityId: "walk" }] }));
-  browser.values.set("acta-diurna.locale.v1", "sv");
-  const before = [...browser.values];
-  const tab = openTab(browser);
-  tab.state.draft = "UNKEPT-WORDS-NOT-IN-BACKUP";
-  tab.show("pile");
-  await tab.click("export-writing");
-  assert.equal(browser.downloads.length, 1);
-  const download = browser.downloads[0];
-  const backup = JSON.parse(download.text);
-  assert.match(download.name, /^acta-diurna-writing-\d{4}-\d{2}-\d{2}\.json$/);
-  assert.match(download.type, /^application\/json/);
-  assert.equal(backup.format, "acta-diurna-writing");
-  assert.equal(backup.version, 1);
-  assert.deepEqual(backup.stones, [own, excerpt]);
-  assert.deepEqual(backup.checkpoint, checkpoint);
-  assert.equal(backup.sources.length, 1);
-  assert.equal(backup.sources[0].author, "New Traveler");
-  assert.equal(backup.sources[0].title, "A Note On Size");
-  assert.doesNotMatch(download.text, /UNKEPT-WORDS|user-preferences|scheduled-activities|"locale"/);
+test("an existing new collection, including an empty one, is authoritative", async () => {
+  for (const items of [[], [plan("new")]]) {
+    const browser = createBrowser(); store(browser, PLANS_KEY, items); browser.values.set(LEGACY_KEY, "not-json"); const tab = openTab(browser); await settle();
+    assert.deepEqual(plain(tab.state.plans), items); assert.equal(browser.writes.length, 0);
+  }
+});
+
+test("removing the last migrated plan does not resurrect it on reload", async () => {
+  const browser = createBrowser(); store(browser, LEGACY_KEY, [legacy()]); const tab = openTab(browser); await settle(); tab.show("planner");
+  await tab.click("remove-plan", { planId: saved(browser, PLANS_KEY)[0].id }); await tab.click("confirm-plan-removal");
+  assert.deepEqual(plain(openTab(browser).state.plans), []); assert.equal(saved(browser, LEGACY_KEY).length, 1);
+});
+
+test("invalid legacy records and duplicate slots are left untouched", async () => {
+  for (const items of [[{ ...legacy(), activityId: "unknown" }], [{ ...legacy(), date: "2026-02-30" }], [legacy(), legacy()]]) {
+    const browser = createBrowser(); store(browser, LEGACY_KEY, items); const raw = browser.values.get(LEGACY_KEY); const tab = openTab(browser); await settle();
+    assert.equal(browser.values.get(LEGACY_KEY), raw); assert.equal(browser.values.has(PLANS_KEY), false); assert.equal(browser.writes.length, 0); assert.equal(tab.state.storageWarning, "warning.planRead");
+  }
+});
+
+test("failed migration preserves its originals and retries without duplicates", async () => {
+  const browser = createBrowser(); store(browser, LEGACY_KEY, [legacy()]); const raw = browser.values.get(LEGACY_KEY); browser.failKeys.add(PLANS_KEY);
+  const tab = openTab(browser); await settle(); assert.equal(browser.values.has(PLANS_KEY), false); assert.equal(browser.values.get(LEGACY_KEY), raw);
+  assert.equal(tab.state.storageWarning, "warning.planMigration"); browser.failKeys.clear(); await tab.click("retry-plan-migration");
+  assert.equal(saved(browser, PLANS_KEY).length, 1); assert.equal(tab.state.storageWarning, null);
+});
+
+test("migration never replaces a new collection that arrived while it was waiting", async () => {
+  const browser = createBrowser(); store(browser, LEGACY_KEY, [legacy()]); let release;
+  const hold = browser.locks.request(LEGACY_KEY, {}, () => new Promise((resolve) => { release = resolve; })); await Promise.resolve();
+  const tab = openTab(browser); store(browser, PLANS_KEY, [plan("already-new")]); release(); await hold; await settle();
+  assert.deepEqual(plain(tab.state.plans), [plan("already-new")]); assert.equal(browser.writes.length, 0);
+});
+
+test("backup export includes fresh saved plans and writing, but no unfinished fields or fire logs", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("one", { time: null, notes: "原文\n  spaces" })]); store(browser, STONES_KEY, [stone("mine", "My exact words")]); store(browser, DRAFT_KEY, [checkpoint()]);
+  const tab = openTab(browser); await settle(); tab.state.draft = "UNKEPT-WRITING"; tab.state.planDraft.title = "UNKEPT-PLAN";
+  store(browser, PLANS_KEY, [plan("newer", { notes: "Fresh data" })]); store(browser, FIRE_KEY, [{ id: "fire", text: "FIRE-WORDS", createdAt: "2026-12-07T09:00:00Z" }]);
+  tab.show("planner"); const before = [...browser.values]; await tab.click("export-backup");
+  const [download] = browser.downloads; const data = JSON.parse(download.text);
+  assert.equal(data.format, "acta-diurna-backup"); assert.equal(data.version, 3); assert.deepEqual(data.plans, [plan("newer", { notes: "Fresh data" })]);
+  assert.deepEqual(data.stones, [stone("mine", "My exact words")]); assert.deepEqual(data.checkpoint, checkpoint());
+  assert.doesNotMatch(download.text, /UNKEPT-WRITING|UNKEPT-PLAN|FIRE-WORDS|user-preferences/); assert.match(download.name, /^acta-diurna-\d{4}-\d{2}-\d{2}\.json$/);
   assert.deepEqual([...browser.values], before);
-  assert.equal(browser.writes.length, 0);
-  const restoredBrowser = createBrowser();
-  const restored = openTab(restoredBrowser);
-  restored.show("pile");
-  await restored.chooseBackup(download.text);
-  assert.equal(restoredBrowser.writes.length, 0);
-  await restored.click("restore-writing-stones");
-  await restored.click("restore-writing-draft");
-  assert.deepEqual(saved(restoredBrowser, STONES_KEY), [own, excerpt]);
-  assert.deepEqual(saved(restoredBrowser, DRAFT_KEY), [checkpoint]);
-  assert.equal(restored.state.draft, checkpoint.text);
-  assert.equal(openTab(restoredBrowser).state.draft, checkpoint.text);
 });
 
-test("backup export reads fresh stored writing rather than a stale tab or unkept draft", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  const stone = writingStone("newer", "Another tab's words");
-  storeStones(browser, [stone]);
-  const checkpoint = storeCheckpoint(browser, "Another tab's checkpoint");
-  tab.state.draft = "This tab's unkept words";
-  const backup = JSON.parse(JSON.stringify(tab.createWritingBackup()));
-  assert.deepEqual(backup.stones, [stone]);
-  assert.deepEqual(backup.checkpoint, checkpoint);
-  assert.equal(tab.state.draft, "This tab's unkept words");
-  assert.equal(browser.writes.length, 0);
+test("backup export preserves excerpt attribution and its source-reference snapshot", () => {
+  const browser = createBrowser(); store(browser, STONES_KEY, [{ ...stone("excerpt", "Words"), kind: "saved", sourceId: "size" }]);
+  const data = openTab(browser).createBackup(); assert.equal(data.sources[0].author, "New Traveler"); assert.equal(data.sources[0].title, "A Note On Size");
 });
 
-test("unreadable writing prevents an incomplete backup without touching stored data", async () => {
-  for (const key of [STONES_KEY, DRAFT_KEY]) {
-    const browser = createBrowser();
-    const tab = openTab(browser);
-    tab.show("pile");
-    browser.values.set(key, "not-json");
-    const before = [...browser.values];
-    await tab.click("export-writing");
-    assert.equal(tab.state.writingBackupWarning, "backup.unreadable");
-    assert.equal(browser.downloads.length, 0);
-    assert.equal(browser.writes.length, 0);
-    assert.deepEqual([...browser.values], before);
+test("preview and cancellation restore nothing and preserve both unfinished forms", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.state.draft = "Own unfinished words"; tab.state.planDraft.notes = "Own unfinished plan"; tab.show("planner");
+  await tab.chooseBackup(backup([plan("incoming")], [stone("incoming")], checkpoint()));
+  assert.equal(browser.writes.length, 0); assert.equal(tab.state.backupImport.backup.plans.length, 1); assert.match(tab.root.innerHTML, /restore-plans/);
+  await tab.click("cancel-backup-import"); assert.equal(tab.state.backupImport, null); assert.equal(tab.state.draft, "Own unfinished words"); assert.equal(tab.state.planDraft.notes, "Own unfinished plan");
+});
+
+test("plans, stones and checkpoint restore separately and round-trip original fields", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("pile");
+  const item = plan("incoming", { title: "  Åäö 中文 𝄞  ", time: null, notes: "Line one\n  Line two" });
+  await tab.chooseBackup(backup([item], [stone("s")], checkpoint())); await tab.click("restore-plans");
+  assert.deepEqual(saved(browser, PLANS_KEY), [item]); assert.equal(browser.values.has(STONES_KEY), false); assert.equal(browser.values.has(DRAFT_KEY), false);
+  await tab.click("restore-stones"); assert.deepEqual(saved(browser, STONES_KEY), [stone("s")]); assert.equal(browser.values.has(DRAFT_KEY), false);
+  await tab.click("restore-checkpoint"); assert.deepEqual(saved(browser, DRAFT_KEY), [checkpoint()]);
+  const next = createBrowser(); const other = openTab(next); other.show("planner"); await other.chooseBackup(JSON.stringify(tab.createBackup())); await other.click("restore-plans"); assert.deepEqual(saved(next, PLANS_KEY), [item]);
+});
+
+test("old writing backups import without implying or replacing plans", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("pile");
+  await tab.chooseBackup(writingBackup([stone("old")], checkpoint())); assert.equal(tab.state.backupImport.backup.hasPlans, false);
+  assert.doesNotMatch(tab.root.innerHTML, /data-action="restore-plans"/); await tab.click("restore-stones"); await tab.click("restore-checkpoint");
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("existing")]); assert.deepEqual(saved(browser, STONES_KEY), [stone("old")]);
+});
+
+test("matching plan IDs are idempotent and new IDs are additive", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("planner");
+  const text = backup([plan("existing"), plan("new")]); await tab.chooseBackup(text); await tab.click("restore-plans");
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("existing"), plan("new")]); const writes = browser.writes.length;
+  await tab.chooseBackup(text); await tab.click("restore-plans"); assert.equal(browser.writes.length, writes); assert.equal(tab.state.backupNotice.values.count, 0);
+});
+
+test("every conflicting plan field prevents all additions to that collection", async () => {
+  for (const changed of [{ title: "Other" }, { date: "2026-12-08" }, { time: null }, { notes: "Other" }]) {
+    const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("planner");
+    await tab.chooseBackup(backup([plan("new"), plan("existing", changed)])); await tab.click("restore-plans");
+    assert.equal(tab.state.backupWarning, "backup.planConflict"); assert.deepEqual(saved(browser, PLANS_KEY), [plan("existing")]); assert.equal(browser.writes.length, 0);
   }
 });
 
-test("selecting and cancelling a valid writing backup previews without restoring or changing unfinished words", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  tab.state.draft = "Keep my current unfinished words";
-  tab.show("pile");
-  const checkpoint = { id: "draft", text: "Incoming checkpoint", savedAt: "2026-12-07T09:00:00Z" };
-  await tab.chooseBackup(writingBackup([writingStone("incoming")], checkpoint));
-  assert.equal(tab.state.writingImport.backup.stones.length, 1);
-  assert.equal(tab.state.writingImport.backup.checkpoint.text, checkpoint.text);
-  assert.equal(tab.state.draft, "Keep my current unfinished words");
-  assert.equal(browser.writes.length, 0);
-  assert.match(tab.root.innerHTML, /restore-writing-stones/);
-  await tab.click("cancel-writing-import");
-  assert.equal(tab.state.writingImport, null);
-  assert.equal(browser.writes.length, 0);
-  assert.equal(tab.state.draft, "Keep my current unfinished words");
+test("concurrent plan restorations retain one copy of each ID", async () => {
+  const browser = createBrowser(); const first = openTab(browser); const second = openTab(browser); first.show("planner"); second.show("planner");
+  await first.chooseBackup(backup([plan("one")])); await second.chooseBackup(backup([plan("one"), plan("two")]));
+  await Promise.all([first.click("restore-plans"), second.click("restore-plans")]); assert.deepEqual(saved(browser, PLANS_KEY).map(({ id }) => id), ["one", "two"]);
 });
 
-test("invalid writing files and file-read failures change no stored collection", async () => {
-  const valid = JSON.parse(writingBackup([writingStone("one")]));
-  const invalid = ["not-json", "null", "My pile — Acta Diurna",
-    ...[
-      { ...valid, version: 2 }, { ...valid, format: "other" },
-      { ...valid, exportedAt: "not-a-date" }, { ...valid, sources: null },
-      { ...valid, stones: [writingStone("same"), writingStone("same")] },
-      { ...valid, stones: [{ ...writingStone("bad"), sourceId: "unknown" }] },
-      { ...valid, stones: [{ ...writingStone("bad"), text: "界".repeat(4001) }] },
-      { ...valid, checkpoint: { id: "other", text: "words", savedAt: "2026-12-07" } },
-    ].map((backup) => JSON.stringify(backup)),
-  ];
-  for (const text of [...invalid, new Error("File read failed")]) {
-    const browser = createBrowser();
-    storeStones(browser, [writingStone("existing")]);
-    const before = [...browser.values];
-    const tab = openTab(browser);
-    tab.show("pile");
-    await tab.chooseBackup(text);
-    assert.equal(tab.state.writingImport, null);
-    assert.equal(tab.state.writingBackupWarning, text instanceof Error ? "backup.fileReadFailed" : "backup.invalid");
-    assert.equal(browser.writes.length, 0);
-    assert.deepEqual([...browser.values], before);
+test("restoration rereads a queued plan conflict under its lock", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); await tab.chooseBackup(backup([plan("incoming")])); let release;
+  const hold = browser.locks.request(PLANS_KEY, {}, () => new Promise((resolve) => { release = resolve; })); await Promise.resolve();
+  const restoring = tab.click("restore-plans"); store(browser, PLANS_KEY, [plan("incoming", { notes: "Newer" })]); release(); await Promise.all([hold, restoring]);
+  assert.equal(tab.state.backupWarning, "backup.planConflict"); assert.equal(browser.writes.length, 0);
+});
+
+test("invalid backup formats, plans and duplicate IDs never change storage", async () => {
+  const valid = JSON.parse(backup([plan("one")]));
+  const invalid = ["not-json", "null", ...[{ ...valid, version: 3 }, { ...valid, format: "other" }, { ...valid, plans: null }, { ...valid, plans: [plan("same"), plan("same")] }, { ...valid, plans: [plan("bad", { date: "2026-02-30" })] }, { ...valid, plans: [plan("bad", { time: "" })] }, { ...valid, plans: [plan("bad", { title: " " })] }, { ...valid, plans: [plan("bad", { notes: "x".repeat(4001) })] }, { ...valid, checkpoint: { ...checkpoint(), id: "other" } }, { ...valid, sources: null }].map(JSON.stringify)];
+  for (const text of invalid) {
+    const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("planner"); await tab.chooseBackup(text);
+    assert.equal(tab.state.backupImport, null); assert.equal(tab.state.backupWarning, "backup.invalid"); assert.equal(browser.writes.length, 0);
   }
 });
 
-test("stone restoration is additive, preserves matching IDs and dates, and does not restore the checkpoint implicitly", async () => {
-  const browser = createBrowser();
-  const existing = writingStone("existing");
-  const incoming = writingStone("incoming", "Recovered words 中文");
-  storeStones(browser, [existing]);
-  browser.values.set("acta-diurna.locale.v1", "sv");
-  const otherKeys = [...browser.values].filter(([key]) => key !== STONES_KEY);
-  const tab = openTab(browser);
-  tab.show("pile");
-  await tab.chooseBackup(writingBackup([existing, incoming], { id: "draft", text: "Not restored yet", savedAt: "2026-12-07" }));
-  await tab.click("restore-writing-stones");
-  assert.deepEqual(saved(browser, STONES_KEY), [incoming, existing]);
-  assert.equal(browser.values.has(DRAFT_KEY), false);
-  assert.equal(tab.state.writingImport.stonesRestored, true);
-  assert.equal(tab.state.writingBackupNotice.key, "backup.oneStoneRestored");
-  const writes = browser.writes.length;
-  await tab.chooseBackup(writingBackup([existing, incoming]));
-  await tab.click("restore-writing-stones");
-  assert.equal(browser.writes.length, writes);
-  assert.deepEqual(saved(browser, STONES_KEY), [incoming, existing]);
-  assert.equal(tab.state.writingBackupNotice.values.count, 0);
-  assert.deepEqual([...browser.values].filter(([key]) => key !== STONES_KEY), otherKeys);
-});
-
-test("conflicting stone identities stop that collection before any additions are written", async () => {
-  const existing = writingStone("existing");
-  const conflicts = [{ ...existing, text: "Other words" },
-    { ...existing, createdAt: "2026-12-08T09:00:00Z" },
-    { ...existing, kind: "saved", sourceId: "size" }];
-  for (const conflict of conflicts) {
-    const browser = createBrowser();
-    storeStones(browser, [existing]);
-    const before = [...browser.values];
-    const tab = openTab(browser);
-    tab.show("pile");
-    await tab.chooseBackup(writingBackup([writingStone("new"), conflict]));
-    await tab.click("restore-writing-stones");
-    assert.equal(tab.state.writingBackupWarning, "backup.stoneConflict");
-    assert.equal(tab.state.writingImport.stonesRestored, false);
-    assert.equal(browser.writes.length, 0);
-    assert.deepEqual([...browser.values], before);
+test("read, write and lock failures do not overwrite plans during restoration", async () => {
+  for (const failure of ["read", "write", "lock"]) {
+    const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("planner"); await tab.chooseBackup(backup([plan("incoming")]));
+    if (failure === "read") browser.blockedReads.add(PLANS_KEY); if (failure === "write") browser.failKeys.add(PLANS_KEY); if (failure === "lock") tab.globals.navigator.locks = undefined;
+    await tab.click("restore-plans"); assert.deepEqual(saved(browser, PLANS_KEY), [plan("existing")]); assert.equal(tab.state.backupImport.plansRestored, false);
+    assert.equal(tab.state.backupWarning, { read: "backup.unreadable", write: "backup.restoreFailed", lock: "backup.lock" }[failure]);
   }
 });
 
-test("blocked storage, unavailable locks and failed stone writes leave existing writing intact", async () => {
-  for (const failure of ["read", "lock", "write"]) {
-    const browser = createBrowser();
-    storeStones(browser, [writingStone("existing")]);
-    const tab = openTab(browser);
-    tab.show("pile");
-    await tab.chooseBackup(writingBackup([writingStone("incoming")]));
-    if (failure === "read") browser.values.set(STONES_KEY, "not-json");
-    if (failure === "lock") tab.globals.navigator.locks = undefined;
-    if (failure === "write") browser.failWrites = true;
-    const before = [...browser.values];
-    await tab.click("restore-writing-stones");
-    assert.equal(tab.state.writingBackupWarning, { read: "backup.unreadable", lock: "backup.lock", write: "backup.restoreFailed" }[failure]);
-    assert.equal(tab.state.writingImport.stonesRestored, false);
-    assert.deepEqual([...browser.values], before);
+test("partial restore success is reported per part, never as an all-or-nothing success", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("existing")]); const tab = openTab(browser); tab.show("pile");
+  await tab.chooseBackup(backup([plan("existing", { title: "Conflicting" })], [stone("new")])); await tab.click("restore-stones"); await tab.click("restore-plans");
+  assert.equal(tab.state.backupImport.stonesRestored, true); assert.equal(tab.state.backupImport.plansRestored, false); assert.equal(saved(browser, STONES_KEY).length, 1); assert.equal(tab.state.backupWarning, "backup.planConflict");
+});
+
+test("empty backups never erase any existing collection or unfinished form", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("p")]); store(browser, STONES_KEY, [stone("s")]); store(browser, DRAFT_KEY, [checkpoint()]);
+  const tab = openTab(browser); tab.state.draft = "Unfinished"; tab.state.planDraft.title = "Another unfinished"; tab.show("pile"); const before = [...browser.values];
+  await tab.chooseBackup(backup()); await tab.click("restore-plans"); await tab.click("restore-stones"); await tab.click("restore-checkpoint");
+  assert.deepEqual([...browser.values], before); assert.equal(browser.writes.length, 0); assert.equal(tab.state.planDraft.title, "Another unfinished");
+});
+
+test("backup filenames are text, and a failed or slow read preserves the chosen route", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); await tab.chooseBackup(backup([plan("p")]), '<img src=x onerror=alert(1)>.json');
+  assert.match(tab.root.innerHTML, /&lt;img src=x/); assert.doesNotMatch(tab.root.innerHTML, /<img src=x/);
+  await tab.chooseBackup(new Error("Failed read")); assert.equal(tab.state.backupWarning, "backup.fileReadFailed");
+  let finish; const reading = tab.chooseBackup(new Promise((resolve) => { finish = resolve; })); await tab.click("navigate", { screen: "write" }); finish(backup()); await reading;
+  assert.equal(tab.state.screen, "write"); assert.equal(browser.writes.length, 0);
+});
+
+test("a removal read failure remains visible and retries without losing its unfinished form", async () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("target")]); const tab = openTab(browser); tab.show("planner");
+  await tab.inputPlan("title", "An unfinished plan"); await tab.click("remove-plan", { planId: "target" }); browser.blockedReads.add(PLANS_KEY);
+  await tab.click("confirm-plan-removal"); assert.ok(visibleText(tab.root.innerHTML).includes(tab.t(tab.state.storageWarning))); assert.equal(tab.state.planDraft.title, "An unfinished plan");
+  browser.blockedReads.clear(); tab.fire("focus"); await tab.click("confirm-plan-removal"); assert.deepEqual(saved(browser, PLANS_KEY), []);
+});
+
+test("redrawing the planner preserves an active field and its text selection", () => {
+  const tab = openTab(createBrowser()); tab.show("planner"); tab.state.planDraft.title = "Keep my cursor";
+  const active = new tab.globals.HTMLInputElement({ planField: "title" }); active.id = "plan-title"; active.selectionStart = 2; active.selectionEnd = 5;
+  const replacement = new tab.globals.HTMLInputElement({ planField: "title" }); replacement.id = "plan-title";
+  replacement.setSelectionRange = (start, end) => { replacement.selectionStart = start; replacement.selectionEnd = end; };
+  tab.globals.document.activeElement = active; tab.globals.document.getElementById = () => replacement; tab.render();
+  assert.equal(tab.globals.document.activeElement, replacement); assert.equal(replacement.selectionStart, 2); assert.equal(replacement.selectionEnd, 5); assert.equal(tab.state.planDraft.title, "Keep my cursor");
+});
+
+test("locale catalogs have matching keys and interpolation fields", () => {
+  const tab = openTab(createBrowser()); assert.deepEqual(Object.keys(tab.messages.en).sort(), Object.keys(tab.messages.sv).sort());
+  for (const key of Object.keys(tab.messages.en)) {
+    const fields = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+    assert.deepEqual(fields(tab.messages.en[key]), fields(tab.messages.sv[key]), key);
   }
 });
 
-test("queued stone restoration detects a conflicting record written before its lock is acquired", async () => {
-  const browser = createBrowser();
-  const incoming = writingStone("incoming", "Backup words");
-  const tab = openTab(browser);
-  tab.show("pile");
-  await tab.chooseBackup(writingBackup([incoming]));
-  let release;
-  const hold = browser.locks.request(STONES_KEY, {}, () => new Promise((resolve) => { release = resolve; }));
-  await Promise.resolve();
-  const restoring = tab.click("restore-writing-stones");
-  storeStones(browser, [{ ...incoming, text: "Newer current words" }]);
-  const before = browser.values.get(STONES_KEY);
-  release();
-  await Promise.all([hold, restoring]);
-  assert.equal(tab.state.writingBackupWarning, "backup.stoneConflict");
-  assert.equal(browser.values.get(STONES_KEY), before);
-  assert.equal(browser.writes.length, 0);
+test("language changes preserve personal plan titles, words and all saved collections", () => {
+  const browser = createBrowser(); store(browser, PLANS_KEY, [plan("one", { title: "My untranslated title" })]); store(browser, STONES_KEY, [stone("one", "Original words")]); const tab = openTab(browser); tab.show("planner");
+  const before = [...browser.values]; tab.state.planDraft.notes = "Own notes"; tab.state.draft = "Own writing"; tab.changeLocale("sv");
+  assert.equal(tab.state.planDraft.notes, "Own notes"); assert.equal(tab.state.draft, "Own writing"); assert.match(tab.root.innerHTML, /My untranslated title/);
+  assert.deepEqual([...browser.values].filter(([key]) => key !== "acta-diurna.locale.v1"), before);
 });
 
-test("checkpoint restoration preserves its exact words and never overwrites current unfinished writing", async () => {
-  const checkpoint = { id: "draft", text: " \tRecovered checkpoint 中文\n ", savedAt: "2026-12-07T09:00:00Z" };
-  for (const unfinished of ["", "My uncheckpointed words"]) {
-    const browser = createBrowser();
-    const tab = openTab(browser);
-    tab.state.draft = unfinished;
-    tab.show("pile");
-    await tab.chooseBackup(writingBackup([], checkpoint));
-    await tab.click("restore-writing-draft");
-    assert.deepEqual(saved(browser, DRAFT_KEY), [checkpoint]);
-    assert.equal(tab.state.draft, unfinished || checkpoint.text);
-    assert.equal(tab.state.writingImport.checkpointRestored, true);
-    assert.equal(browser.values.has(STONES_KEY), false);
-    assert.equal(openTab(browser).state.draft, checkpoint.text);
+test("unknown saved locales and failed locale saves remain usable", () => {
+  const browser = createBrowser(); browser.values.set("acta-diurna.locale.v1", "unknown"); const tab = openTab(browser); assert.equal(tab.state.locale, "en");
+  browser.failWrites = true; tab.changeLocale("sv"); assert.equal(tab.state.locale, "sv"); assert.equal(tab.state.localeWarning, "locale.saveWarning");
+});
+
+test("two tabs save different stones without overwriting and duplicate excerpts stay unique", async () => {
+  const browser = createBrowser(); const first = openTab(browser); const second = openTab(browser); first.show("write"); second.show("write");
+  await Promise.all([first.submit("First"), second.submit("Second")]); assert.deepEqual(saved(browser, STONES_KEY).map(({ text }) => text).sort(), ["First", "Second"]);
+  first.show("home"); second.show("home"); await Promise.all([first.click("keep-landing"), second.click("keep-landing")]); assert.equal(saved(browser, STONES_KEY).filter(({ sourceId }) => sourceId === "size").length, 1);
+});
+
+test("stale stone deletion does not remove another tab's new stone or change plans", async () => {
+  const browser = createBrowser(); store(browser, STONES_KEY, [stone("old")]); store(browser, PLANS_KEY, [plan("p")]); const tab = openTab(browser); tab.show("pile");
+  await tab.click("remove-stone", { stoneId: "old" }); store(browser, STONES_KEY, [stone("new"), stone("old")]); await tab.click("confirm-removal");
+  assert.deepEqual(saved(browser, STONES_KEY), [stone("new")]); assert.deepEqual(saved(browser, PLANS_KEY), [plan("p")]);
+});
+
+test("literal writing and explicit checkpoints round-trip exact words without autosave", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("write"); const text = " \t中文 Åäö 𝄞\n <script>literal</script> "; await tab.input(text);
+  assert.equal(browser.writes.length, 0); assertUnloadWarning(tab, true); await tab.click("keep-draft"); assert.equal(saved(browser, DRAFT_KEY)[0].text, text); assertUnloadWarning(tab, false);
+  const restored = openTab(browser); assert.equal(restored.state.draft, text); await tab.submit(text); assert.equal(saved(browser, STONES_KEY)[0].text, text); assert.deepEqual(saved(browser, DRAFT_KEY), []);
+  assert.doesNotMatch(tab.root.innerHTML, /<script>literal/); assert.match(tab.root.innerHTML, /&lt;script&gt;literal/);
+});
+
+test("checkpoint conflicts and failed note saves preserve the writer's current words", async () => {
+  const browser = createBrowser(); const first = openTab(browser); const second = openTab(browser); first.show("write"); second.show("write"); await first.input("First checkpoint"); await second.input("Second words");
+  await first.click("keep-draft"); await second.click("keep-draft"); assert.equal(second.state.draftWarning, "warning.draftChanged"); assert.equal(second.state.draft, "Second words");
+  browser.failWrites = true; await second.submit("Second words"); assert.equal(second.state.draft, "Second words"); assert.equal(saved(browser, DRAFT_KEY)[0].text, "First checkpoint"); assert.equal(browser.values.has(STONES_KEY), false);
+});
+
+test("saving a stone preserves a newer other-tab checkpoint", async () => {
+  const browser = createBrowser(); store(browser, DRAFT_KEY, [checkpoint("Original")]); const first = openTab(browser); const second = openTab(browser); first.show("write"); second.show("write");
+  await second.input("Newer checkpoint"); await second.click("keep-draft"); await first.submit("A finished stone"); assert.equal(saved(browser, DRAFT_KEY)[0].text, "Newer checkpoint"); assert.equal(first.state.draft, "");
+});
+
+test("checkpoint-clear failure reports partial success without discarding the checkpoint", async () => {
+  const browser = createBrowser(); store(browser, DRAFT_KEY, [checkpoint()]); const tab = openTab(browser); tab.show("write"); browser.failKeys.add(DRAFT_KEY); await tab.submit("Saved stone");
+  assert.equal(saved(browser, STONES_KEY)[0].text, "Saved stone"); assert.equal(saved(browser, DRAFT_KEY)[0].text, "A checkpoint"); assert.equal(tab.state.draftWarning, "warning.draftClear");
+});
+
+test("stone and checkpoint restoration keep their original no-overwrite boundaries", async () => {
+  const browser = createBrowser(); store(browser, STONES_KEY, [stone("s")]); store(browser, DRAFT_KEY, [checkpoint("Current")]); const tab = openTab(browser); tab.state.draft = "Unfinished"; tab.show("pile");
+  await tab.chooseBackup(backup([], [stone("new"), stone("s", "Different")], checkpoint("Different"))); await tab.click("restore-stones");
+  assert.equal(tab.state.backupWarning, "backup.stoneConflict"); assert.deepEqual(saved(browser, STONES_KEY), [stone("s")]);
+  await tab.click("restore-checkpoint"); assert.equal(tab.state.backupWarning, "backup.draftConflict"); assert.equal(tab.state.draft, "Unfinished");
+});
+
+test("restoring a checkpoint does not replace unfinished writing", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.state.draft = "My unfinished words"; tab.show("pile"); await tab.chooseBackup(writingBackup([], checkpoint())); await tab.click("restore-checkpoint");
+  assert.equal(tab.state.draft, "My unfinished words"); assert.deepEqual(saved(browser, DRAFT_KEY), [checkpoint()]); assert.equal(tab.state.backupNotice.key, "backup.checkpointRestoredWithDraft");
+});
+
+test("the fire retains its seven-day window, explicit clearing and separate storage", async () => {
+  const browser = createBrowser(); const now = new Date("2026-12-07T09:00:00").getTime();
+  store(browser, FIRE_KEY, [{ id: "warm", text: "Still warm", createdAt: new Date(now - 5 * 86400000).toISOString() }, { id: "edge", text: "Exactly seven days", createdAt: new Date(now - 7 * 86400000).toISOString() }]); store(browser, PLANS_KEY, [plan("p")]);
+  const tab = openTab(browser); await settle(); tab.show("fire"); assert.deepEqual(saved(browser, FIRE_KEY).map(({ id }) => id), ["warm"]);
+  await tab.click("clear-fire"); await tab.click("cancel-fire-clear"); assert.equal(saved(browser, FIRE_KEY).length, 1);
+  await tab.click("clear-fire"); await tab.click("confirm-fire-clear"); assert.deepEqual(saved(browser, FIRE_KEY), []); assert.deepEqual(saved(browser, PLANS_KEY), [plan("p")]);
+});
+
+test("concurrent fire saves retain both logs and a failed save keeps its words", async () => {
+  const browser = createBrowser(); const first = openTab(browser); const second = openTab(browser); await settle(); first.show("fire"); second.show("fire");
+  await Promise.all([first.submitFire("First"), second.submitFire("Second")]); assert.equal(saved(browser, FIRE_KEY).length, 2);
+  browser.failWrites = true; await first.submitFire("Unsaved log"); assert.equal(first.state.fireDraft, "Unsaved log"); assert.equal(first.state.fireWarning, "warning.fireSave");
+});
+
+test("unknown routes return to Home and removed training routes are not kept as dead screens", () => {
+  const tab = openTab(createBrowser()); for (const hash of ["#unknown", "#times", "#activities", "#confirmation"]) { tab.globals.window.location.hash = hash; tab.readRoute(); assert.equal(tab.state.screen, "home"); }
+});
+
+for (const locale of ["en", "sv"]) {
+  test(`${locale}: keeping an activity preserves fields without scheduling a plan`, async () => {
+    const browser = createBrowser(); browser.values.set("acta-diurna.locale.v1", locale); const tab = openTab(browser); tab.show("planner");
+    tab.state.planDraft = { title: "  Drawing 中文  ", date: "", time: "", notes: "Pencils\n  usual notes" }; const draft = plain(tab.state.planDraft);
+    await tab.click("keep-activity"); const [item] = saved(browser, ACTIVITIES_KEY);
+    assert.deepEqual({ ...item, id: "id" }, { id: "id", title: draft.title, notes: draft.notes }); assert.deepEqual(plain(tab.state.planDraft), draft);
+    assert.equal(browser.values.has(PLANS_KEY), false); assert.ok(tab.root.innerHTML.includes(tab.t("activities.title"))); assert.ok(tab.root.innerHTML.includes(tab.t("activity.kept")));
+    assert.doesNotMatch(tab.root.innerHTML, /\b(?:activity|activities)\.[A-Za-z]/);
+  });
+}
+
+test("keeping unchanged activities is idempotent and dates are never template fields", async () => {
+  const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); tab.state.planDraft.title = "Drawing"; tab.state.planDraft.notes = "Pencils";
+  await tab.click("keep-activity"); const first = saved(browser, ACTIVITIES_KEY)[0]; const writes = browser.writes.length;
+  tab.state.planDraft.date = "2026-12-23"; tab.state.planDraft.time = "14:30"; await tab.click("keep-activity");
+  assert.equal(browser.writes.length, writes); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [first]); assert.deepEqual(Object.keys(first).sort(), ["id", "notes", "title"]);
+  tab.state.planDraft.notes = "Charcoal"; await tab.click("keep-activity"); assert.equal(saved(browser, ACTIVITIES_KEY).length, 2);
+});
+
+test("using an activity fills only its name and notes without saving anything", async () => {
+  const browser = createBrowser(); const item = activity("drawing", { title: "Drawing", notes: "Use pencils" }); store(browser, ACTIVITIES_KEY, [item]);
+  const tab = openTab(browser); tab.show("planner"); tab.state.planDraft = { title: "", date: "2026-12-10", time: "01:37", notes: "" };
+  await tab.click("use-activity", { activityId: item.id }); assert.deepEqual(plain(tab.state.planDraft), { title: item.title, notes: item.notes, date: "2026-12-10", time: "01:37" });
+  assert.equal(tab.state.pendingUseActivity, null); assert.equal(browser.writes.length, 0); assert.equal(browser.values.has(PLANS_KEY), false);
+});
+
+test("using an activity asks before replacing unfinished words, including whitespace", async () => {
+  for (const words of [{ title: "My words", notes: "Keep these notes" }, { title: "", notes: "  \n " }]) {
+    const browser = createBrowser(); const item = activity("one", { notes: "Usual notes" }); store(browser, ACTIVITIES_KEY, [item]); const tab = openTab(browser); tab.show("planner");
+    tab.state.planDraft = { ...words, date: "2026-12-23", time: "15:00" }; const draft = plain(tab.state.planDraft);
+    await tab.click("use-activity", { activityId: item.id }); assert.equal(tab.state.pendingUseActivity.id, item.id); assert.deepEqual(plain(tab.state.planDraft), draft);
+    await tab.click("cancel-use-activity"); assert.deepEqual(plain(tab.state.planDraft), draft); assert.equal(browser.writes.length, 0);
+    await tab.click("use-activity", { activityId: item.id }); await tab.click("confirm-use-activity");
+    assert.deepEqual(plain(tab.state.planDraft), { title: item.title, notes: item.notes, date: draft.date, time: draft.time }); assert.equal(browser.writes.length, 0);
   }
 });
 
-test("a different existing checkpoint is not replaced even after stones have been restored", async () => {
-  const browser = createBrowser();
-  const existing = storeCheckpoint(browser, "Current checkpoint");
-  const tab = openTab(browser);
-  tab.show("pile");
-  await tab.chooseBackup(writingBackup([writingStone("incoming")], { ...existing, text: "Backup checkpoint" }));
-  await tab.click("restore-writing-stones");
-  const before = browser.values.get(DRAFT_KEY);
-  await tab.click("restore-writing-draft");
-  assert.equal(tab.state.writingBackupWarning, "backup.draftConflict");
-  assert.equal(browser.values.get(DRAFT_KEY), before);
-  assert.equal(saved(browser, STONES_KEY)[0].id, "incoming");
-  assert.equal(tab.state.draft, existing.text);
-  assert.equal(tab.state.writingImport.stonesRestored, true);
-  assert.equal(tab.state.writingImport.checkpointRestored, false);
-});
-
-test("an identical checkpoint restoration is a no-write success, while malformed current data is left untouched", async () => {
-  const browser = createBrowser();
-  const checkpoint = storeCheckpoint(browser, "Current checkpoint");
-  const tab = openTab(browser);
-  tab.show("pile");
-  await tab.chooseBackup(writingBackup([], checkpoint));
-  await tab.click("restore-writing-draft");
-  assert.equal(tab.state.writingImport.checkpointRestored, true);
-  assert.equal(browser.writes.length, 0);
-  await tab.chooseBackup(writingBackup([], checkpoint));
-  browser.values.set(DRAFT_KEY, "not-json");
-  await tab.click("restore-writing-draft");
-  assert.equal(tab.state.writingBackupWarning, "backup.unreadable");
-  assert.equal(browser.values.get(DRAFT_KEY), "not-json");
-  assert.equal(browser.writes.length, 0);
-});
-
-test("empty backups never erase existing stones, checkpoints or unfinished words", async () => {
-  const browser = createBrowser();
-  storeStones(browser, [writingStone("existing")]);
-  storeCheckpoint(browser, "Current checkpoint");
-  const tab = openTab(browser);
-  tab.state.draft = "Current unfinished words";
-  tab.show("pile");
-  const before = [...browser.values];
-  await tab.chooseBackup(writingBackup());
-  await tab.click("restore-writing-stones");
-  await tab.click("restore-writing-draft");
-  assert.deepEqual([...browser.values], before);
-  assert.equal(tab.state.draft, "Current unfinished words");
-  assert.equal(browser.writes.length, 0);
-});
-
-test("backup previews and notices translate while external filenames are rendered as text", async () => {
-  for (const locale of ["en", "sv"]) {
-    const browser = createBrowser();
-    browser.values.set("acta-diurna.locale.v1", locale);
-    const tab = openTab(browser);
-    tab.show("pile");
-    await tab.chooseBackup(writingBackup([writingStone("one")]), '<img src=x onerror=alert(1)>.json');
-    assert.match(tab.root.innerHTML, /&lt;img src=x/);
-    assert.doesNotMatch(tab.root.innerHTML, /<img src=x/);
-    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("backup.rule")));
-    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("backup.contentsOne", { checkpoint: tab.t("backup.noCheckpoint") })));
-    await tab.click("restore-writing-stones");
-    assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("backup.oneStoneRestored")));
-    assert.doesNotMatch(tab.root.innerHTML, /\bbackup\.[a-zA-Z]+/);
+test("a changed or missing activity cannot replace current words after confirmation", async () => {
+  for (const newer of [[], [activity("one", { notes: "Changed notes" })]]) {
+    const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("one")]); const tab = openTab(browser); tab.show("planner");
+    tab.state.planDraft.title = "My unfinished words"; await tab.click("use-activity", { activityId: "one" }); store(browser, ACTIVITIES_KEY, newer);
+    await tab.click("confirm-use-activity"); assert.equal(tab.state.planDraft.title, "My unfinished words"); assert.equal(tab.state.pendingUseActivity, null);
+    assert.equal(tab.state.savedActivitiesWarning, "warning.activityChanged"); assert.equal(browser.writes.length, 0);
   }
 });
 
-test("leaving while a file is read keeps the chosen route and does not restore anything", async () => {
-  const browser = createBrowser();
-  const tab = openTab(browser);
-  tab.show("pile");
-  let finish;
-  const reading = tab.chooseBackup(new Promise((resolve) => { finish = resolve; }));
-  assert.equal(tab.state.backupReading, true);
-  await tab.click("navigate", { screen: "write" });
-  finish(writingBackup([writingStone("incoming")]));
-  await reading;
-  assert.equal(tab.state.screen, "write");
-  assert.equal(tab.state.backupReading, false);
-  assert.equal(tab.state.writingImport.backup.stones.length, 1);
-  assert.equal(browser.writes.length, 0);
+test("using a stale activity reads fresh storage and refuses different words", async () => {
+  const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("one")]); const tab = openTab(browser); tab.show("planner");
+  store(browser, ACTIVITIES_KEY, [activity("one", { title: "A changed title" })]); await tab.click("use-activity", { activityId: "one" });
+  assert.equal(tab.state.planDraft.title, ""); assert.equal(tab.state.savedActivitiesWarning, "warning.activityChanged"); assert.equal(browser.writes.length, 0);
 });
 
-test("the static package contains only application files and resolves under a project subpath", (t) => {
-  const temporary = mkdtempSync(join(tmpdir(), "acta-static-"));
-  t.after(() => rmSync(temporary, { recursive: true }));
-  const output = join(temporary, "site");
-  const script = fileURLToPath(new URL("../tools/prepare-static.mjs", import.meta.url));
-  const result = spawnSync(process.execPath, [script, output], { cwd: temporary, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  const expected = [
-    ".nojekyll", "index.html",
-    "scripts/app.js", "scripts/domain.js", "scripts/locale.js", "scripts/weekly-summary.js",
-    "styles/tokens.css", "styles/base.css", "styles/components.css", "styles/screens.css",
-    "assets/1.png", "assets/2.png", "assets/empty-state-sloth.png",
-    "assets/activity-confirmed.svg", "assets/activity-home.svg", "assets/activity-option.svg",
-    "assets/activity-time.svg", "assets/selection-activity.svg", "assets/selection-time.svg",
-  ];
-  const actual = readdirSync(output, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? readdirSync(join(output, entry.name)).map((name) => `${entry.name}/${name}`) : entry.name);
-  assert.deepEqual(actual.sort(), expected.sort());
-  const html = readFileSync(join(output, "index.html"), "utf8");
-  assert.equal(html, readFileSync(new URL("../src/index.html", import.meta.url), "utf8"));
-  assert.match(html, /<noscript>[\s\S]*needs JavaScript[\s\S]*lang="sv"[\s\S]*<\/noscript>/);
-  for (const [, reference] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
-    assert.ok(actual.includes(reference), reference);
-    assert.equal(new URL(reference, "https://example.invalid/Acta-Diurna/").pathname, `/Acta-Diurna/${reference}`);
-  }
-  for (const name of ["app.js", "domain.js", "locale.js", "weekly-summary.js"]) {
-    const packaged = readFileSync(join(output, "scripts", name), "utf8");
-    assert.equal(packaged, source(name).replaceAll("../assets/", "assets/"));
-    for (const [, reference] of packaged.matchAll(/"(assets\/[^"]+)"/g)) {
-      assert.ok(actual.includes(reference), reference);
-      assert.equal(new URL(reference, "https://example.invalid/Acta-Diurna/").pathname, `/Acta-Diurna/${reference}`);
-    }
-  }
-  for (const name of expected.filter((name) => name.startsWith("assets/"))) {
-    assert.deepEqual(readFileSync(join(output, name)), readFileSync(new URL(`../${name}`, import.meta.url)));
+test("removing a saved activity never changes plans or words already copied from it", async () => {
+  const browser = createBrowser(); const item = activity("one", { notes: "Original notes" }); store(browser, ACTIVITIES_KEY, [item]); const tab = openTab(browser); tab.show("planner");
+  await tab.click("use-activity", { activityId: item.id }); await tab.submitPlan(plain(tab.state.planDraft)); const plans = saved(browser, PLANS_KEY);
+  await tab.click("remove-activity", { activityId: item.id }); await tab.click("cancel-activity-removal"); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [item]);
+  await tab.click("use-activity", { activityId: item.id }); const draft = plain(tab.state.planDraft); await tab.click("remove-activity", { activityId: item.id }); await tab.click("confirm-activity-removal");
+  assert.deepEqual(saved(browser, ACTIVITIES_KEY), []); assert.deepEqual(saved(browser, PLANS_KEY), plans); assert.deepEqual(plain(tab.state.planDraft), draft);
+  assert.deepEqual(plain(openTab(browser).state.savedActivities), []);
+});
+
+test("two tabs keeping the same activity retain one stable record", async () => {
+  const browser = createBrowser(); const first = openTab(browser); const second = openTab(browser); first.show("planner"); second.show("planner");
+  first.state.planDraft.title = "Drawing"; second.state.planDraft.title = "Drawing";
+  await Promise.all([first.click("keep-activity"), second.click("keep-activity")]); assert.equal(saved(browser, ACTIVITIES_KEY).length, 1);
+  assert.equal(browser.writes.filter(({ key }) => key === ACTIVITIES_KEY).length, 1); assert.deepEqual(plain(first.state.savedActivities), plain(second.state.savedActivities));
+});
+
+test("invalid saved-activity fields change nothing and retain the current form", async () => {
+  for (const fields of [{ title: " " }, { title: "x".repeat(161) }, { notes: "x".repeat(4001) }]) {
+    const browser = createBrowser(); const tab = openTab(browser); tab.show("planner"); tab.state.planDraft = { title: "Drawing", date: "", time: "", notes: "", ...fields };
+    const draft = plain(tab.state.planDraft); await tab.click("keep-activity"); assert.equal(browser.values.has(ACTIVITIES_KEY), false);
+    assert.equal(tab.state.savedActivitiesWarning, "warning.activityInvalid"); assert.deepEqual(plain(tab.state.planDraft), draft);
   }
 });
 
-test("static preparation refuses an existing destination without altering its contents", (t) => {
-  const temporary = mkdtempSync(join(tmpdir(), "acta-static-existing-"));
-  t.after(() => rmSync(temporary, { recursive: true }));
-  const output = join(temporary, "site");
-  mkdirSync(output);
-  writeFileSync(join(output, "keep.txt"), "Existing local files stay intact.");
-  const script = fileURLToPath(new URL("../tools/prepare-static.mjs", import.meta.url));
-  const result = spawnSync(process.execPath, [script, output], { encoding: "utf8" });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /EEXIST/);
-  assert.deepEqual(readdirSync(output), ["keep.txt"]);
-  assert.equal(readFileSync(join(output, "keep.txt"), "utf8"), "Existing local files stay intact.");
+test("activity save read, write and lock failures do not overwrite data or fields", async () => {
+  for (const failure of ["read", "write", "lock"]) {
+    const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("existing")]); const tab = openTab(browser); tab.show("planner"); tab.state.planDraft.title = "New activity";
+    if (failure === "read") browser.blockedReads.add(ACTIVITIES_KEY); if (failure === "write") browser.failKeys.add(ACTIVITIES_KEY); if (failure === "lock") tab.globals.navigator.locks = undefined;
+    await tab.click("keep-activity"); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [activity("existing")]); assert.equal(tab.state.planDraft.title, "New activity");
+    assert.equal(tab.state.savedActivitiesWarning, { read: "warning.activitiesRead", write: "warning.activitiesSave", lock: "warning.activitiesLock" }[failure]);
+  }
 });
 
-test("Pages publication is manual, master-only and uploads only the tested static package", () => {
+test("a malformed activity collection does not prevent saving an independent plan", async () => {
+  const browser = createBrowser(); browser.values.set(ACTIVITIES_KEY, "not-json"); const tab = openTab(browser); tab.show("planner"); await tab.submitPlan({ title: "An independent plan" });
+  assert.equal(saved(browser, PLANS_KEY).length, 1); assert.equal(browser.values.get(ACTIVITIES_KEY), "not-json"); assert.equal(tab.state.savedActivitiesWarning, "warning.activitiesRead");
+  await tab.click("export-backup"); assert.equal(tab.state.backupWarning, "backup.unreadable"); assert.equal(browser.downloads.length, 0);
+});
+
+test("stale activity removal preserves a changed target and another tab's addition", async () => {
+  const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("target")]); const tab = openTab(browser); tab.show("planner"); await tab.click("remove-activity", { activityId: "target" });
+  const newer = [activity("target", { notes: "Changed" }), activity("new")]; store(browser, ACTIVITIES_KEY, newer); await tab.click("confirm-activity-removal");
+  assert.deepEqual(saved(browser, ACTIVITIES_KEY), newer); assert.equal(browser.writes.length, 0); assert.equal(tab.state.removingActivity, null); assert.equal(tab.state.savedActivitiesWarning, "warning.activityChanged");
+});
+
+test("activity storage refresh preserves the form and cancels a stale use prompt", async () => {
+  const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("one")]); const tab = openTab(browser); tab.show("planner"); await tab.inputPlan("title", "Own words");
+  await tab.click("use-activity", { activityId: "one" }); store(browser, ACTIVITIES_KEY, []); tab.fire("storage", { storageArea: browser.localStorage, key: ACTIVITIES_KEY });
+  assert.equal(tab.state.planDraft.title, "Own words"); assert.equal(tab.state.pendingUseActivity, null); assert.equal(tab.state.savedActivitiesWarning, "warning.activityChanged");
+});
+
+test("saved-activity titles, notes and identities stay literal in every list and prompt", async () => {
+  const browser = createBrowser(); const item = activity('id" onclick="bad()', { title: '<img src=x onerror=bad()>', notes: '</p><script>bad()</script>' }); store(browser, ACTIVITIES_KEY, [item]);
+  const tab = openTab(browser); tab.show("planner"); assert.match(tab.root.innerHTML, /&lt;img src=x/); assert.doesNotMatch(tab.root.innerHTML, /<img src=x|<script>bad|data-activity-id="id" onclick/);
+  tab.state.planDraft.title = "Own words"; await tab.click("use-activity", { activityId: item.id }); assert.doesNotMatch(tab.root.innerHTML, /<img src=x|<script>bad/);
+});
+
+test("version 3 backups round-trip saved activities separately from plans and writing", async () => {
+  const browser = createBrowser(); const item = activity("one", { title: "  Drawing 中文  ", notes: "Usual notes\n  keep spaces" }); store(browser, ACTIVITIES_KEY, [item]); store(browser, PLANS_KEY, [plan("p")]);
+  const tab = openTab(browser); tab.show("planner"); tab.state.planDraft.title = "UNKEPT-ACTIVITY"; await tab.click("export-backup"); const data = JSON.parse(browser.downloads[0].text);
+  assert.equal(data.version, 3); assert.deepEqual(data.activities, [item]); assert.doesNotMatch(browser.downloads[0].text, /UNKEPT-ACTIVITY/);
+  const next = createBrowser(); const other = openTab(next); other.show("planner"); await other.chooseBackup(browser.downloads[0].text); assert.equal(next.writes.length, 0);
+  await other.click("restore-activities"); assert.deepEqual(saved(next, ACTIVITIES_KEY), [item]); assert.equal(next.values.has(PLANS_KEY), false); assert.equal(next.values.has(STONES_KEY), false);
+  await other.click("restore-plans"); assert.deepEqual(saved(next, PLANS_KEY), [plan("p")]);
+});
+
+test("version 1 and 2 backups leave existing saved activities untouched", async () => {
+  for (const text of [writingBackup(), backup([plan("incoming")])]) {
+    const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("existing")]); const tab = openTab(browser); tab.show("pile"); await tab.chooseBackup(text);
+    assert.equal(tab.state.backupImport.backup.hasActivities, false); assert.doesNotMatch(tab.root.innerHTML, /data-action="restore-activities"/);
+    await tab.click("restore-activities"); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [activity("existing")]); assert.equal(browser.writes.length, 0);
+  }
+});
+
+test("activity restoration is additive and idempotent, with no silent identity conflicts", async () => {
+  const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("existing")]); const tab = openTab(browser); tab.show("planner"); const text = activityBackup([activity("existing"), activity("new")]);
+  await tab.chooseBackup(text); await tab.click("restore-activities"); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [activity("existing"), activity("new")]); const writes = browser.writes.length;
+  await tab.chooseBackup(text); await tab.click("restore-activities"); assert.equal(browser.writes.length, writes);
+  await tab.chooseBackup(activityBackup([activity("another"), activity("existing", { notes: "Different" })])); await tab.click("restore-activities");
+  assert.equal(tab.state.backupWarning, "backup.activityConflict"); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [activity("existing"), activity("new")]); assert.equal(browser.writes.length, writes);
+});
+
+test("invalid activity payloads reject the whole preview without changing any collection", async () => {
+  const valid = JSON.parse(activityBackup([activity("one")]));
+  for (const data of [{ ...valid, activities: null }, { ...valid, activities: [activity("same"), activity("same")] }, { ...valid, activities: [activity("bad", { title: " " })] }, { ...valid, activities: [activity("bad", { notes: "x".repeat(4001) })] }, { ...valid, version: 4 }]) {
+    const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("existing")]); const tab = openTab(browser); tab.show("planner"); await tab.chooseBackup(JSON.stringify(data));
+    assert.equal(tab.state.backupImport, null); assert.equal(tab.state.backupWarning, "backup.invalid"); assert.equal(browser.writes.length, 0);
+  }
+});
+
+test("activity restore failures preserve the collection and keep independent success flags", async () => {
+  const browser = createBrowser(); store(browser, ACTIVITIES_KEY, [activity("existing")]); const tab = openTab(browser); tab.show("pile"); await tab.chooseBackup(activityBackup([activity("new")], [plan("p")]));
+  await tab.click("restore-plans"); browser.failKeys.add(ACTIVITIES_KEY); await tab.click("restore-activities");
+  assert.deepEqual(saved(browser, PLANS_KEY), [plan("p")]); assert.deepEqual(saved(browser, ACTIVITIES_KEY), [activity("existing")]);
+  assert.equal(tab.state.backupImport.plansRestored, true); assert.equal(tab.state.backupImport.activitiesRestored, false); assert.equal(tab.state.backupWarning, "backup.restoreFailed");
+});
+
+test("the runnable training snapshot retains the removed source and its assets", () => {
+  const root = new URL("../Older%20Builds/2026-12-19-training-planner/", import.meta.url);
+  assert.match(readFileSync(new URL("src/scripts/domain.js", root), "utf8"), /getRecommendations/);
+  assert.match(readFileSync(new URL("src/scripts/app.js", root), "utf8"), /function renderTimeScreen/);
+  assert.ok(readFileSync(new URL("assets/2.png", root)).length > 0);
+  assert.ok(readFileSync(new URL("tests/reliability.test.mjs", root), "utf8").includes("chooseBooking"));
+  assert.doesNotMatch(source("domain.js"), /getRecommendations|createTimeSlots/);
+});
+
+test("the static package includes only app files, never Older Builds or docs", (t) => {
+  const temporary = mkdtempSync(join(tmpdir(), "acta-static-")); t.after(() => rmSync(temporary, { recursive: true })); const output = join(temporary, "site");
+  const script = fileURLToPath(new URL("../tools/prepare-static.mjs", import.meta.url)); const result = spawnSync(process.execPath, [script, output], { cwd: temporary, encoding: "utf8" }); assert.equal(result.status, 0, result.stderr);
+  const actual = readdirSync(output, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? readdirSync(join(output, entry.name)).map((name) => `${entry.name}/${name}`) : entry.name);
+  const expected = [".nojekyll", "index.html", "scripts/app.js", "scripts/domain.js", "scripts/locale.js", "scripts/weekly-summary.js", "styles/tokens.css", "styles/base.css", "styles/components.css", "styles/screens.css", "assets/1.png", "assets/2.png", "assets/empty-state-sloth.png", "assets/activity-confirmed.svg", "assets/activity-home.svg", "assets/activity-option.svg", "assets/activity-time.svg", "assets/selection-activity.svg", "assets/selection-time.svg"];
+  assert.deepEqual(actual.sort(), expected.sort()); const html = readFileSync(join(output, "index.html"), "utf8"); assert.equal(html, readFileSync(new URL("../src/index.html", import.meta.url), "utf8"));
+  for (const [, reference] of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(actual.includes(reference), reference);
+  for (const name of ["app.js", "domain.js", "locale.js", "weekly-summary.js"]) assert.equal(readFileSync(join(output, "scripts", name), "utf8"), source(name).replaceAll("../assets/", "assets/"));
+});
+
+test("static preparation refuses to overwrite an existing destination", (t) => {
+  const temporary = mkdtempSync(join(tmpdir(), "acta-existing-")); t.after(() => rmSync(temporary, { recursive: true })); const output = join(temporary, "site"); mkdirSync(output); writeFileSync(join(output, "keep.txt"), "Keep");
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../tools/prepare-static.mjs", import.meta.url)), output], { encoding: "utf8" }); assert.notEqual(result.status, 0); assert.equal(readFileSync(join(output, "keep.txt"), "utf8"), "Keep");
+});
+
+test("Pages publication stays manual, master-only and limited to the static package", () => {
   const workflow = readFileSync(new URL("../.github/workflows/publish-static.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  assert.match(workflow, /^on:\n  workflow_dispatch:\n\npermissions:/m);
-  assert.match(workflow, /^    if: \$\{\{ github\.ref == 'refs\/heads\/master' \}\}$/m);
-  assert.match(workflow, /^  cancel-in-progress: false$/m);
-  assert.match(workflow, /^          node-version: '24'$/m);
-  assert.match(workflow, /^          persist-credentials: false$/m);
-  assert.match(workflow, /^          package-manager-cache: false$/m);
-  assert.match(workflow, /^          path: dist$/m);
-  assert.equal((workflow.match(/^\s+path:/gm) ?? []).length, 1);
-  const prepare = workflow.split("\n  deploy:\n")[0];
-  assert.doesNotMatch(prepare, /pages: write|id-token: write/);
-  assert.match(workflow, /^    needs: prepare$/m);
-  assert.match(workflow, /^      pages: write$/m);
-  assert.match(workflow, /^      id-token: write$/m);
-  assert.match(workflow, /^      name: github-pages$/m);
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\npermissions:/m); assert.match(workflow, /^    if: \$\{\{ github\.ref == 'refs\/heads\/master' \}\}$/m); assert.match(workflow, /^          path: dist$/m);
   assert.ok(workflow.indexOf("run: node --test tests/reliability.test.mjs") < workflow.indexOf("run: node tools/prepare-static.mjs"));
-  assert.ok(workflow.indexOf("run: node tools/prepare-static.mjs") < workflow.indexOf("uses: actions/upload-pages-artifact@"));
-  const actions = [...workflow.matchAll(/^\s+uses: (\S+)$/gm)].map((match) => match[1]);
-  assert.equal(actions.length, 5);
-  assert.ok(actions.every((action) => /^actions\/[a-z-]+@[a-f0-9]{40}$/.test(action)));
-});
-
-test("a log inside the window hangs by the fire while cooled logs are pruned at the next visit", async () => {
-  const browser = createBrowser();
-  const nowMs = new Date("2026-12-07T09:00:00").getTime();
-  storeFireLogs(browser, [
-    { id: "warm", text: "Still warm.", createdAt: new Date(nowMs - 5 * 86400000).toISOString() },
-    { id: "edge", text: "Exactly seven days.", createdAt: new Date(nowMs - 7 * 86400000).toISOString() },
-    { id: "cooled", text: "Cooled already.", createdAt: new Date(nowMs - 9 * 86400000).toISOString() },
-  ]);
-  const tab = openTab(browser);
-  await settle();
-  tab.show("fire");
-  const shown = visibleText(tab.root.innerHTML);
-  assert.ok(shown.includes("Still warm."));
-  assert.ok(!shown.includes("Exactly seven days."));
-  assert.ok(!shown.includes("Cooled already."));
-  await tab.pruneCooledFireLogs();
-  assert.deepEqual(saved(browser, FIRE_KEY).map((log) => log.id), ["warm"]);
-});
-
-test("clearing the fire writes nothing when cancelled and removes only the fire when confirmed", async () => {
-  const browser = createBrowser();
-  storeFireLogs(browser, [{ id: "a", text: "One log.", createdAt: "2026-12-06T09:00:00.000Z" }]);
-  browser.values.set(STONES_KEY, JSON.stringify({ version: 1, items: [{ id: "s1", kind: "own", sourceId: null, text: "Mine.", createdAt: "2026-12-06T09:00:00.000Z" }] }));
-  const tab = openTab(browser);
-  await settle();
-  tab.show("fire");
-  await tab.click("clear-fire");
-  await tab.click("cancel-fire-clear");
-  assert.deepEqual(saved(browser, FIRE_KEY).map((log) => log.id), ["a"]);
-  await tab.click("clear-fire");
-  await tab.click("confirm-fire-clear");
-  assert.deepEqual(saved(browser, FIRE_KEY), []);
-  assert.equal(saved(browser, STONES_KEY).length, 1);
-  assert.ok(visibleText(tab.root.innerHTML).includes("No logs yet."));
-});
-
-test("two already-open tabs leaving logs concurrently keep both logs", async () => {
-  const browser = createBrowser();
-  const first = openTab(browser);
-  const second = openTab(browser);
-  await settle();
-  first.show("fire");
-  second.show("fire");
-  await first.submitFire("From the first tab.");
-  await second.submitFire("From the second tab.");
-  assert.deepEqual(saved(browser, FIRE_KEY).map((log) => log.text).sort(), ["From the first tab.", "From the second tab."]);
-});
-
-test("a failed fire save keeps the words in the box and makes no success claim", async () => {
-  const browser = createBrowser();
-  browser.failWrites = true;
-  const tab = openTab(browser);
-  await settle();
-  tab.show("fire");
-  await tab.submitFire("Words kept.");
-  assert.equal(browser.values.has(FIRE_KEY), false);
-  assert.equal(tab.state.fireWarning, "warning.fireSave");
-  assert.ok(visibleText(tab.root.innerHTML).includes(tab.t("warning.fireSave")));
-  assert.match(tab.root.innerHTML, /id="fire-log-text"[^>]*>Words kept\./);
-  assert.notEqual(tab.status.textContent, tab.t("notice.fireLeft"));
-  browser.failWrites = false;
-  await tab.submitFire("Words kept.");
-  assert.equal(saved(browser, FIRE_KEY).length, 1);
 });

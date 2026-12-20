@@ -7,6 +7,70 @@ and its guide. English is the default interface, with Swedish available from
 the language choice. The forest-and-paper palette stays; source excerpts and
 personal notes remain in their original words.
 
+## Current update — 2026-12-20
+
+The planner keeps its general form and adds a small **Saved activities** list.
+Fill in a name and usual notes, then choose **Keep activity** before or instead
+of **Save plan**. Keeping an activity stores only its name and notes; it does
+not schedule anything or remember the date/time. Keeping unchanged words again
+does not add a duplicate. Changed words can be kept as another template.
+
+**Use** fills the name and notes while leaving the selected date/time alone.
+If those fields already contain different words, the app asks before replacing
+them. **Remove** asks in place and never changes plans already created from the
+activity. Plans are independent copies, not live links to a template.
+
+The current JSON format is `acta-diurna-backup`, version 3. It includes saved
+activities alongside plans, stones, source references and the kept checkpoint.
+Preview the file and restore **activities**, **plans**, **stones** and the
+**checkpoint** separately. Matching IDs are skipped; different words under the
+same ID stop that part without overwriting existing data. Version 1 writing
+backups and version 2 general backups still import, without inventing or
+replacing saved activities that those files did not contain.
+
+Saved activities use `acta-diurna.activities.v1` in this browser's localStorage.
+They are not uploaded. Backups remain unencrypted, and unfinished forms,
+preferences, interface language and fire logs are still excluded.
+
+The [first general planner](<Older Builds/2026-12-20-general-planner/PRESERVATION.md>)
+is preserved before this extension, beside the
+[training planner](<Older Builds/2026-12-19-training-planner/PRESERVATION.md>).
+Both are runnable, with notes pointing to their own code. The
+[exploration record](docs/exploration-2026-12-19.md) keeps these later decisions
+beside the earlier discussion. This update supersedes the version 2 description
+below; older checkpoint wording stays intact.
+
+## Current update — 2026-12-19
+
+Planning now accepts your own title, date, optional time and notes. Several plans
+can share a time; an untimed plan stays upcoming throughout its date. The week
+view, upcoming/earlier lists, explicit saving and safe removal remain. The training
+recommendation and sample-time flow is preserved, not discarded, in
+[Older Builds — training planner](<Older Builds/2026-12-19-training-planner/PRESERVATION.md>).
+That runnable snapshot links the decisions to both the archived code and its
+current counterparts. It is also a place to return for inspiration.
+
+Existing training bookings are copied into `acta-diurna.plans.v1` under locks,
+with stable identities and their original activity titles, dates and times.
+Their old storage is left untouched. The new collection remains authoritative
+when empty, so removed plans do not reappear. Reload older active tabs after
+updating; use a separate port when running the archived prototype.
+
+**Download backup**, available from Planning and My pile, now includes saved
+plans, stones, source references and the kept checkpoint. The current format is
+`acta-diurna-backup`, version 2; original `acta-diurna-writing` version 1 files
+still import. Preview first, then restore plans, stones and checkpoint separately.
+Matching records are skipped; different records with the same ID are never
+silently replaced. Unfinished forms, preferences, language and fire logs are not
+included. Files remain unencrypted and private; nothing is uploaded.
+
+Unfinished planner fields stay in the open app through navigation, language
+changes and cross-tab refresh, but are not autosaved. Closing or reloading can
+lose them; Save plan is the explicit keeping action.
+
+The paragraphs below retain earlier checkpoints. This dated update supersedes
+their descriptions of sample-only planning and writing-only JSON backups.
+
 ## Temporally adjacent, not daily
 
 Acta Diurna is not a daily obligation. Landings have no designed expiry tied

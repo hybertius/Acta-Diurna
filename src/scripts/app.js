@@ -1,9 +1,10 @@
-import { trainingPlannerDomain as domain } from "./domain.js";
+import { plannerDomain as domain } from "./domain.js";
 import { renderWeeklySummary } from "./weekly-summary.js";
 import { locales, translate } from "./locale.js";
 
-const STORAGE_KEY = "training-planner.scheduled-activities.v1";
-const PREFERENCES_STORAGE_KEY = "training-planner.user-preferences.v1";
+const PLANS_STORAGE_KEY = "acta-diurna.plans.v1";
+const ACTIVITIES_STORAGE_KEY = "acta-diurna.activities.v1";
+const LEGACY_PLANS_STORAGE_KEY = "training-planner.scheduled-activities.v1";
 const STONES_STORAGE_KEY = "acta-diurna.stones.v1";
 const LOCALE_STORAGE_KEY = "acta-diurna.locale.v1";
 const DRAFT_STORAGE_KEY = "acta-diurna.draft.v1";
@@ -33,43 +34,42 @@ const landings = [
   },
 ];
 const mainScreens = ["home", "pile", "write", "paths", "planner", "fire"];
-const planningScreens = ["times", "activities", "confirmation"];
 const appRoot = document.querySelector("#app");
 const statusRegion = document.querySelector("#app-status");
 let startupStorageWarning = null;
-let startupPreferencesWarning = null;
+let startupActivitiesWarning = null;
 let startupStonesWarning = null;
 let startupLocaleWarning = null;
 let startupDraftWarning = null;
 let startupFireWarning = null;
 let initialDraftCheckpoint = null;
 let stonesReadable = true;
-let bookingsReadable = true;
+let plansReadable = true;
+let activitiesReadable = true;
 let draftReadable = true;
 let fireReadable = true;
+let legacyMigrationPending = false;
 
-if (
-  !domain ||
-  !(appRoot instanceof HTMLElement) ||
-  !(statusRegion instanceof HTMLElement)
-) {
+if (!domain || !(appRoot instanceof HTMLElement) || !(statusRegion instanceof HTMLElement)) {
   throw new Error("Required app elements or domain data are missing from the page.");
 }
 
-const { activityGroups } = domain;
+const initialLocale = loadLocale();
+let blankPlanDate = domain.localDateKey(new Date());
 const state = {
-  locale: loadLocale(),
+  locale: initialLocale,
   localeWarning: startupLocaleWarning,
   saving: false,
   screen: "home",
-  selectedTimeId: null,
-  selectedActivityId: null,
-  scheduledActivities: loadScheduledActivities(),
-  energyLevel: null,
-  userPreferences: loadUserPreferences(),
-  preferencesPanelOpen: false,
+  plans: loadPlans(),
+  planDraft: { title: "", date: blankPlanDate, time: "", notes: "" },
+  plansMigrating: false,
   storageWarning: startupStorageWarning,
-  preferencesWarning: startupPreferencesWarning,
+  removingPlan: null,
+  savedActivities: loadSavedActivities(),
+  savedActivitiesWarning: startupActivitiesWarning,
+  removingActivity: null,
+  pendingUseActivity: null,
   stones: loadStones(),
   stonesWarning: startupStonesWarning,
   fireLogs: loadFireLogs(),
@@ -80,14 +80,88 @@ const state = {
   draftCheckpoint: loadDraftCheckpoint(),
   draft: initialDraftCheckpoint?.text ?? "",
   draftWarning: startupDraftWarning,
-  writingImport: null,
+  backupImport: null,
   backupReading: false,
-  writingBackupWarning: null,
-  writingBackupNotice: null,
+  backupWarning: null,
+  backupNotice: null,
   removingStoneId: null,
-  removingBooking: null,
 };
 let renderedTimeContext = "";
+
+function isValidSavedActivity(activity) {
+  return activity && typeof activity.id === "string" && activity.id.length > 0 &&
+    typeof activity.title === "string" && activity.title.trim().length > 0 && activity.title.length <= 160 &&
+    typeof activity.notes === "string" && activity.notes.length <= 4000;
+}
+
+function normalizeSavedActivity({ id, title, notes }) {
+  return { id, title, notes };
+}
+
+function sameSavedActivity(left, right) {
+  return Boolean(left && right && ["id", "title", "notes"].every((field) => left[field] === right[field]));
+}
+
+function loadSavedActivities() {
+  try {
+    return readStoredItems(ACTIVITIES_STORAGE_KEY, isValidSavedActivity, "id");
+  } catch (error) {
+    console.error("Unable to read saved activities.", error);
+    activitiesReadable = false;
+    startupActivitiesWarning = "warning.activitiesRead";
+    return [];
+  }
+}
+
+async function saveSavedActivities(update) {
+  try {
+    state.savedActivities = await updateStoredItems(ACTIVITIES_STORAGE_KEY, isValidSavedActivity, "id", update);
+    activitiesReadable = true;
+    state.savedActivitiesWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to update saved activities.", error);
+    if (error.message === "storage-read-unavailable") activitiesReadable = false;
+    state.savedActivitiesWarning = error.message === "activity-changed" ? "warning.activityChanged"
+      : error.message === "storage-lock-unavailable" ? "warning.activitiesLock"
+        : error.message === "storage-read-unavailable" ? "warning.activitiesRead" : "warning.activitiesSave";
+    return false;
+  }
+}
+
+function isActivityKept() {
+  return activitiesReadable && state.savedActivities.some((activity) =>
+    activity.title === state.planDraft.title && activity.notes === state.planDraft.notes);
+}
+
+function readExpectedActivity(expected) {
+  try {
+    state.savedActivities = readStoredItems(ACTIVITIES_STORAGE_KEY, isValidSavedActivity, "id");
+    activitiesReadable = true;
+    const current = state.savedActivities.find((activity) => activity.id === expected.id);
+    if (!sameSavedActivity(current, expected)) {
+      state.pendingUseActivity = null;
+      state.savedActivitiesWarning = "warning.activityChanged";
+      return null;
+    }
+    state.savedActivitiesWarning = null;
+    return current;
+  } catch (error) {
+    console.error("Unable to read the selected activity.", error);
+    activitiesReadable = false;
+    state.pendingUseActivity = null;
+    state.savedActivitiesWarning = "warning.activitiesRead";
+    return null;
+  }
+}
+
+function applySavedActivity(activity) {
+  state.planDraft = { ...state.planDraft, title: activity.title, notes: activity.notes };
+  state.pendingUseActivity = null;
+  render();
+  statusRegion.textContent = t("notice.activityUsed", { title: activity.title });
+  focusTarget("#plan-title");
+}
 
 function loadLocale() {
   try {
@@ -106,8 +180,6 @@ function t(key, values) {
 
 function changeLocale(locale) {
   if (state.saving || !Object.prototype.hasOwnProperty.call(locales, locale)) return;
-  const preferences = appRoot.querySelector(".activity-context__preferences");
-  if (preferences instanceof HTMLDetailsElement) state.preferencesPanelOpen = preferences.open;
   state.locale = locale;
   try {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
@@ -150,7 +222,6 @@ async function updateStoredItems(key, validateItem, identity, update, { quiet = 
     if (!navigator.locks) throw new Error("storage-lock-unavailable");
     return await navigator.locks.request(key, { mode: "exclusive" }, () => {
       lockEntered = true;
-      // Read and write under the same lock; a fresh read alone still races other tabs.
       let current;
       try {
         current = readStoredItems(key, validateItem, identity);
@@ -167,13 +238,118 @@ async function updateStoredItems(key, validateItem, identity, update, { quiet = 
     if (!lockEntered) throw new Error("storage-lock-unavailable");
     throw error;
   } finally {
-    // A quiet prune must not clear a flag an ordinary save still holds.
     if (!quiet) {
       state.saving = false;
       appRoot.inert = false;
       appRoot.removeAttribute("aria-busy");
     }
   }
+}
+
+function isValidPlan(plan) {
+  return plan && typeof plan.id === "string" && plan.id.length > 0 &&
+    typeof plan.title === "string" && plan.title.trim().length > 0 && plan.title.length <= 160 &&
+    typeof plan.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(plan.date) &&
+    domain.localDateKey(domain.dateFromKey(plan.date)) === plan.date &&
+    (plan.time === null || (typeof plan.time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plan.time))) &&
+    typeof plan.notes === "string" && plan.notes.length <= 4000;
+}
+
+function normalizePlan({ id, title, date, time, notes }) {
+  return { id, title, date, time, notes };
+}
+
+function isValidLegacyPlan(plan) {
+  return plan && typeof plan.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(plan.date) &&
+    domain.localDateKey(domain.dateFromKey(plan.date)) === plan.date &&
+    typeof plan.time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plan.time) &&
+    plan.slotId === `${plan.date}|${plan.time}` &&
+    domain.getLegacyActivityTitle(plan.activityId, initialLocale) !== null;
+}
+
+function convertLegacyPlan(plan) {
+  return {
+    id: `legacy:${plan.slotId}`,
+    title: domain.getLegacyActivityTitle(plan.activityId, initialLocale),
+    date: plan.date,
+    time: plan.time,
+    notes: "",
+  };
+}
+
+function readPlans() {
+  if (window.localStorage.getItem(PLANS_STORAGE_KEY) !== null) {
+    return readStoredItems(PLANS_STORAGE_KEY, isValidPlan, "id");
+  }
+  if (window.localStorage.getItem(LEGACY_PLANS_STORAGE_KEY) !== null) {
+    const plans = readStoredItems(LEGACY_PLANS_STORAGE_KEY, isValidLegacyPlan, "slotId");
+    legacyMigrationPending = true;
+    return plans.map(convertLegacyPlan);
+  }
+  return [];
+}
+
+function loadPlans() {
+  try {
+    return readPlans();
+  } catch (error) {
+    console.error("Unable to read saved plans.", error);
+    plansReadable = false;
+    startupStorageWarning = "warning.planRead";
+    return [];
+  }
+}
+
+async function migrateLegacyPlans() {
+  if (!legacyMigrationPending) return true;
+  if (state.plansMigrating) return false;
+  state.plansMigrating = true;
+  render();
+  try {
+    if (!navigator.locks) throw new Error("storage-lock-unavailable");
+    state.plans = await navigator.locks.request(LEGACY_PLANS_STORAGE_KEY, { mode: "exclusive" }, () =>
+      updateStoredItems(PLANS_STORAGE_KEY, isValidPlan, "id", (current) => {
+        if (window.localStorage.getItem(PLANS_STORAGE_KEY) !== null) return current;
+        return readStoredItems(LEGACY_PLANS_STORAGE_KEY, isValidLegacyPlan, "slotId").map(convertLegacyPlan);
+      }));
+    legacyMigrationPending = false;
+    plansReadable = true;
+    state.storageWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to preserve the training plans in general planning.", error);
+    state.storageWarning = "warning.planMigration";
+    return false;
+  } finally {
+    state.plansMigrating = false;
+    render();
+  }
+}
+
+async function savePlans(update) {
+  if (legacyMigrationPending && !await migrateLegacyPlans()) return false;
+  try {
+    state.plans = await updateStoredItems(PLANS_STORAGE_KEY, isValidPlan, "id", update);
+    plansReadable = true;
+    state.storageWarning = null;
+    return true;
+  } catch (error) {
+    console.error("Unable to save the plan.", error);
+    if (error.message === "storage-read-unavailable") plansReadable = false;
+    state.storageWarning = error.message === "plan-changed" ? "warning.planChanged"
+      : error.message === "storage-lock-unavailable" ? "warning.planLock" : "warning.planSave";
+    return false;
+  }
+}
+
+function samePlan(left, right) {
+  return Boolean(left && right && ["id", "title", "date", "time", "notes"]
+    .every((field) => left[field] === right[field]));
+}
+
+function hasUnsavedPlan() {
+  const draft = state.planDraft;
+  return Boolean(draft.title.trim() || draft.notes.trim() || draft.time || draft.date !== blankPlanDate);
 }
 
 function isValidDraftCheckpoint(checkpoint) {
@@ -214,8 +390,7 @@ async function keepDraftCheckpoint() {
   } catch (error) {
     console.error("Unable to keep the draft checkpoint.", error);
     if (error.message === "storage-read-unavailable") draftReadable = false;
-    state.draftWarning = error.message === "storage-lock-unavailable"
-      ? "warning.draftLock"
+    state.draftWarning = error.message === "storage-lock-unavailable" ? "warning.draftLock"
       : error.message === "storage-read-unavailable" ? "warning.draftRead"
         : error.message === "draft-changed" ? "warning.draftChanged" : "warning.draftSave";
     return false;
@@ -254,42 +429,57 @@ function normalizeWritingStone({ id, kind, sourceId, text, createdAt }) {
   return { id, kind, sourceId, text, createdAt };
 }
 
-function createWritingBackup() {
+function createBackup() {
   const stones = readStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id");
   const checkpoint = readStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id")[0] ?? null;
+  const plans = readPlans();
+  const activities = readStoredItems(ACTIVITIES_STORAGE_KEY, isValidSavedActivity, "id");
   const sourceIds = new Set(stones.map((stone) => stone.sourceId));
   return {
-    format: "acta-diurna-writing",
-    version: 1,
+    format: "acta-diurna-backup",
+    version: 3,
     exportedAt: new Date().toISOString(),
     stones: stones.map(normalizeWritingStone),
     checkpoint,
+    plans: plans.map(normalizePlan),
+    activities: activities.map(normalizeSavedActivity),
     sources: landings.filter((landing) => sourceIds.has(landing.id))
       .map(({ id, title, author, url }) => ({ id, title, author, url })),
   };
 }
 
-function parseWritingBackup(text) {
+function parseBackup(text) {
   let backup;
   try {
     backup = JSON.parse(text);
   } catch {
     throw new Error("backup-invalid");
   }
+  const writingOnly = backup?.format === "acta-diurna-writing" && backup.version === 1;
+  const hasPlans = backup?.format === "acta-diurna-backup" && [2, 3].includes(backup.version);
+  const hasActivities = hasPlans && backup.version === 3;
   if (
-    backup?.format !== "acta-diurna-writing" || backup.version !== 1 ||
+    !(writingOnly || hasPlans) ||
     typeof backup.exportedAt !== "string" || !Number.isFinite(Date.parse(backup.exportedAt)) ||
     !Array.isArray(backup.stones) || !backup.stones.every(isValidStoredStone) ||
     new Set(backup.stones.map((stone) => stone.id)).size !== backup.stones.length ||
     (backup.checkpoint !== null && !isValidDraftCheckpoint(backup.checkpoint)) ||
     !Array.isArray(backup.sources) || !backup.sources.every((source) => source &&
-      ["id", "title", "author", "url"].every((field) => typeof source[field] === "string"))
+      ["id", "title", "author", "url"].every((field) => typeof source[field] === "string")) ||
+    (hasPlans && (!Array.isArray(backup.plans) || !backup.plans.every(isValidPlan) ||
+      new Set(backup.plans.map((plan) => plan.id)).size !== backup.plans.length)) ||
+    (hasActivities && (!Array.isArray(backup.activities) || !backup.activities.every(isValidSavedActivity) ||
+      new Set(backup.activities.map((activity) => activity.id)).size !== backup.activities.length))
   ) throw new Error("backup-invalid");
   return {
     stones: backup.stones.map(normalizeWritingStone),
     checkpoint: backup.checkpoint ? {
       id: "draft", text: backup.checkpoint.text, savedAt: backup.checkpoint.savedAt,
     } : null,
+    plans: hasPlans ? backup.plans.map(normalizePlan) : [],
+    activities: hasActivities ? backup.activities.map(normalizeSavedActivity) : [],
+    hasPlans,
+    hasActivities,
   };
 }
 
@@ -306,36 +496,60 @@ function mergeWritingStones(current, incoming) {
   return additions.length ? [...additions, ...current] : current;
 }
 
-async function readWritingBackup(file) {
+function mergePlans(current, incoming) {
+  const byId = new Map(current.map((plan) => [plan.id, plan]));
+  const additions = [];
+  for (const plan of incoming) {
+    const existing = byId.get(plan.id);
+    if (!existing) additions.push(plan);
+    else if (!samePlan(existing, plan)) throw new Error("backup-plan-conflict");
+  }
+  return additions.length ? [...current, ...additions] : current;
+}
+
+function mergeSavedActivities(current, incoming) {
+  const byId = new Map(current.map((activity) => [activity.id, activity]));
+  const additions = [];
+  for (const activity of incoming) {
+    const existing = byId.get(activity.id);
+    if (!existing) additions.push(activity);
+    else if (!sameSavedActivity(existing, activity)) throw new Error("backup-activity-conflict");
+  }
+  return additions.length ? [...current, ...additions] : current;
+}
+
+async function readBackup(file) {
   if (!file || state.backupReading) return;
   state.backupReading = true;
-  state.writingImport = null;
-  state.writingBackupWarning = null;
-  state.writingBackupNotice = null;
+  state.backupImport = null;
+  state.backupWarning = null;
+  state.backupNotice = null;
   render();
   try {
-    state.writingImport = {
+    state.backupImport = {
       fileName: file.name,
-      backup: parseWritingBackup(await file.text()),
+      backup: parseBackup(await file.text()),
       stonesRestored: false,
       checkpointRestored: false,
+      plansRestored: false,
+      activitiesRestored: false,
     };
   } catch (error) {
-    state.writingBackupWarning = error.message === "backup-invalid" ? "backup.invalid" : "backup.fileReadFailed";
+    state.backupWarning = error.message === "backup-invalid" ? "backup.invalid" : "backup.fileReadFailed";
   } finally {
     state.backupReading = false;
-    if (state.screen === "pile") {
+    if (["pile", "planner"].includes(state.screen)) {
       render();
-      focusTarget("#writing-backup-heading");
+      focusTarget("#backup-heading");
     }
   }
 }
 
 async function restoreWritingStones() {
-  const preview = state.writingImport;
+  const preview = state.backupImport;
   if (!preview || preview.stonesRestored || !preview.backup.stones.length) return;
-  state.writingBackupWarning = null;
-  state.writingBackupNotice = null;
+  state.backupWarning = null;
+  state.backupNotice = null;
   let count = 0;
   try {
     state.stones = await updateStoredItems(STONES_STORAGE_KEY, isValidStoredStone, "id", (current) => {
@@ -346,23 +560,23 @@ async function restoreWritingStones() {
     stonesReadable = true;
     state.stonesWarning = null;
     preview.stonesRestored = true;
-    state.writingBackupNotice = { key: count === 1 ? "backup.oneStoneRestored" : "backup.stonesRestored", values: { count } };
+    state.backupNotice = { key: count === 1 ? "backup.oneStoneRestored" : "backup.stonesRestored", values: { count } };
   } catch (error) {
-    state.writingBackupWarning = error.message === "backup-stone-conflict" ? "backup.stoneConflict"
+    state.backupWarning = error.message === "backup-stone-conflict" ? "backup.stoneConflict"
       : error.message === "storage-lock-unavailable" ? "backup.lock"
         : error.message === "storage-read-unavailable" ? "backup.unreadable" : "backup.restoreFailed";
   }
   render();
-  statusRegion.textContent = state.writingBackupWarning ? t(state.writingBackupWarning)
-    : t(state.writingBackupNotice.key, state.writingBackupNotice.values);
-  focusTarget("#writing-backup-heading");
+  statusRegion.textContent = state.backupWarning ? t(state.backupWarning)
+    : t(state.backupNotice.key, state.backupNotice.values);
+  focusTarget("#backup-heading");
 }
 
 async function restoreWritingCheckpoint() {
-  const preview = state.writingImport;
+  const preview = state.backupImport;
   if (!preview?.backup.checkpoint || preview.checkpointRestored) return;
-  state.writingBackupWarning = null;
-  state.writingBackupNotice = null;
+  state.backupWarning = null;
+  state.backupNotice = null;
   try {
     const items = await updateStoredItems(DRAFT_STORAGE_KEY, isValidDraftCheckpoint, "id", (current) => {
       if (!current.length) return [preview.backup.checkpoint];
@@ -377,15 +591,70 @@ async function restoreWritingCheckpoint() {
     draftReadable = true;
     state.draftWarning = null;
     preview.checkpointRestored = true;
-    state.writingBackupNotice = { key: preservedDraft ? "backup.checkpointRestoredWithDraft" : "backup.checkpointRestored" };
+    state.backupNotice = { key: preservedDraft ? "backup.checkpointRestoredWithDraft" : "backup.checkpointRestored" };
   } catch (error) {
-    state.writingBackupWarning = error.message === "backup-draft-conflict" ? "backup.draftConflict"
+    state.backupWarning = error.message === "backup-draft-conflict" ? "backup.draftConflict"
       : error.message === "storage-lock-unavailable" ? "backup.lock"
         : error.message === "storage-read-unavailable" ? "backup.unreadable" : "backup.restoreFailed";
   }
   render();
-  statusRegion.textContent = state.writingBackupWarning ? t(state.writingBackupWarning) : t(state.writingBackupNotice.key);
-  focusTarget("#writing-backup-heading");
+  statusRegion.textContent = state.backupWarning ? t(state.backupWarning) : t(state.backupNotice.key);
+  focusTarget("#backup-heading");
+}
+
+async function restorePlans() {
+  const preview = state.backupImport;
+  if (!preview || preview.plansRestored || !preview.backup.plans.length) return;
+  state.backupWarning = null;
+  state.backupNotice = null;
+  let count = 0;
+  try {
+    if (legacyMigrationPending && !await migrateLegacyPlans()) throw new Error("backup-migration-failed");
+    state.plans = await updateStoredItems(PLANS_STORAGE_KEY, isValidPlan, "id", (current) => {
+      const merged = mergePlans(current, preview.backup.plans);
+      count = merged.length - current.length;
+      return merged;
+    });
+    plansReadable = true;
+    state.storageWarning = null;
+    preview.plansRestored = true;
+    state.backupNotice = { key: count === 1 ? "backup.onePlanRestored" : "backup.plansRestored", values: { count } };
+  } catch (error) {
+    state.backupWarning = error.message === "backup-plan-conflict" ? "backup.planConflict"
+      : error.message === "storage-lock-unavailable" ? "backup.lock"
+        : error.message === "storage-read-unavailable" ? "backup.unreadable" : "backup.restoreFailed";
+  }
+  render();
+  statusRegion.textContent = state.backupWarning ? t(state.backupWarning)
+    : t(state.backupNotice.key, state.backupNotice.values);
+  focusTarget("#backup-heading");
+}
+
+async function restoreSavedActivities() {
+  const preview = state.backupImport;
+  if (!preview || preview.activitiesRestored || !preview.backup.activities.length) return;
+  state.backupWarning = null;
+  state.backupNotice = null;
+  let count = 0;
+  try {
+    state.savedActivities = await updateStoredItems(ACTIVITIES_STORAGE_KEY, isValidSavedActivity, "id", (current) => {
+      const merged = mergeSavedActivities(current, preview.backup.activities);
+      count = merged.length - current.length;
+      return merged;
+    });
+    activitiesReadable = true;
+    state.savedActivitiesWarning = null;
+    preview.activitiesRestored = true;
+    state.backupNotice = { key: count === 1 ? "backup.oneActivityRestored" : "backup.activitiesRestored", values: { count } };
+  } catch (error) {
+    state.backupWarning = error.message === "backup-activity-conflict" ? "backup.activityConflict"
+      : error.message === "storage-lock-unavailable" ? "backup.lock"
+        : error.message === "storage-read-unavailable" ? "backup.unreadable" : "backup.restoreFailed";
+  }
+  render();
+  statusRegion.textContent = state.backupWarning ? t(state.backupWarning)
+    : t(state.backupNotice.key, state.backupNotice.values);
+  focusTarget("#backup-heading");
 }
 
 function isValidStoredStone(stone) {
@@ -415,9 +684,7 @@ async function saveStones(update) {
     return true;
   } catch (error) {
     console.error("Unable to save private stones.", error);
-    state.stonesWarning = error.message === "storage-lock-unavailable"
-      ? "warning.stonesLock"
-      : "warning.stonesSave";
+    state.stonesWarning = error.message === "storage-lock-unavailable" ? "warning.stonesLock" : "warning.stonesSave";
     return false;
   }
 }
@@ -469,9 +736,7 @@ async function saveFireLog(text) {
     return true;
   } catch (error) {
     console.error("Unable to leave a fire log.", error);
-    state.fireWarning = error.message === "storage-lock-unavailable"
-      ? "warning.fireLock"
-      : "warning.fireSave";
+    state.fireWarning = error.message === "storage-lock-unavailable" ? "warning.fireLock" : "warning.fireSave";
     return false;
   }
 }
@@ -484,9 +749,7 @@ async function clearFireLogs() {
     return true;
   } catch (error) {
     console.error("Unable to clear the fire.", error);
-    state.fireWarning = error.message === "storage-lock-unavailable"
-      ? "warning.fireLock"
-      : "warning.fireSave";
+    state.fireWarning = error.message === "storage-lock-unavailable" ? "warning.fireLock" : "warning.fireSave";
     return false;
   }
 }
@@ -510,160 +773,14 @@ function renderFooter() {
 function navigate(screen, { replace = false } = {}) {
   refreshStoredState();
   state.removingStoneId = null;
-  state.removingBooking = null;
+  state.removingPlan = null;
+  state.removingActivity = null;
+  state.pendingUseActivity = null;
   state.screen = screen;
   window.history[replace ? "replaceState" : "pushState"]({ screen }, "", `#${screen}`);
   render();
   focusTarget("section h2");
   window.scrollTo({ top: 0, behavior: "instant" });
-}
-
-function isValidStoredActivity(item) {
-  return (
-    item !== null &&
-    typeof item === "object" &&
-    typeof item.date === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(item.date) &&
-    domain.localDateKey(domain.dateFromKey(item.date)) === item.date &&
-    typeof item.time === "string" &&
-    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.time) &&
-    item.slotId === `${item.date}|${item.time}` &&
-    domain.getActivity(item.activityId) !== null
-  );
-}
-
-function loadScheduledActivities() {
-  try {
-    return readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
-  } catch (error) {
-    console.error("Unable to load saved activities.", error);
-    bookingsReadable = false;
-    startupStorageWarning = "warning.planRead";
-    return [];
-  }
-}
-
-function getDefaultUserPreferences() {
-  return { location: null, equipment: null };
-}
-
-function isValidStoredPreferences(value) {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-
-  const validLocation =
-    value.location === null ||
-    Object.prototype.hasOwnProperty.call(domain.locationLabels, value.location);
-  const validEquipment =
-    value.equipment === null ||
-    (Array.isArray(value.equipment) &&
-      value.equipment.every((item) =>
-        Object.prototype.hasOwnProperty.call(domain.equipmentLabels, item),
-      ) &&
-      new Set(value.equipment).size === value.equipment.length);
-
-  return (
-    value.version === 1 &&
-    validLocation &&
-    validEquipment
-  );
-}
-
-function loadUserPreferences() {
-  try {
-    const savedValue = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
-    if (savedValue === null) {
-      return getDefaultUserPreferences();
-    }
-
-    const parsedValue = JSON.parse(savedValue);
-    if (!isValidStoredPreferences(parsedValue)) {
-      throw new Error("Saved user preferences have an unexpected format.");
-    }
-
-    return {
-      location: parsedValue.location,
-      equipment: parsedValue.equipment === null ? null : [...parsedValue.equipment],
-    };
-  } catch (error) {
-    console.error("Unable to load saved user preferences.", error);
-    startupPreferencesWarning = "warning.preferencesRead";
-    return getDefaultUserPreferences();
-  }
-}
-
-function saveUserPreferences(preferences) {
-  try {
-    window.localStorage.setItem(
-      PREFERENCES_STORAGE_KEY,
-      JSON.stringify({ version: 1, ...preferences }),
-    );
-    state.preferencesWarning = null;
-    return true;
-  } catch (error) {
-    console.error("Unable to save user preferences.", error);
-    state.preferencesWarning = "warning.preferencesSave";
-    return false;
-  }
-}
-
-async function saveScheduledActivities(update) {
-  try {
-    state.scheduledActivities = await updateStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId", update);
-    bookingsReadable = true;
-    state.storageWarning = null;
-    return true;
-  } catch (error) {
-    console.error("Unable to save the scheduled activity.", error);
-    state.storageWarning = error.message === "slot-unavailable"
-      ? "warning.slotUnavailable"
-      : error.message === "plan-changed"
-        ? "warning.planChanged"
-        : error.message === "booking-changed"
-          ? "warning.bookingChanged"
-          : error.message === "storage-lock-unavailable"
-            ? "warning.planLock"
-            : "warning.planSave";
-    return false;
-  }
-}
-
-function getActivity(activityId) {
-  return domain.getActivity(activityId);
-}
-
-function getTimeSlot(slotId) {
-  return domain.createTimeSlots().find((slot) => slot.id === slotId) ?? null;
-}
-
-function resetBookingContext() {
-  state.energyLevel = null;
-  state.preferencesPanelOpen = false;
-}
-
-function getAvailableTimeSlots() {
-  const bookedSlotIds = new Set(
-    state.scheduledActivities.map((activity) => activity.slotId),
-  );
-  const available = domain.createTimeSlots().filter((slot) => !bookedSlotIds.has(slot.id));
-  const selected = available.find((slot) => slot.id === state.selectedTimeId);
-  const visible = available.slice(0, 5);
-  return selected && !visible.includes(selected) ? [...visible.slice(0, 4), selected] : visible;
-}
-
-function invalidateSelectedTime() {
-  state.selectedTimeId = null;
-  state.selectedActivityId = null;
-  resetBookingContext();
-  state.storageWarning = "warning.slotUnavailable";
-  statusRegion.textContent = t(state.storageWarning);
-  if (planningScreens.includes(state.screen)) state.screen = "times";
-}
-
-function sameBooking(left, right) {
-  return Boolean(left && right && left.slotId === right.slotId &&
-    left.activityId === right.activityId && left.date === right.date && left.time === right.time);
 }
 
 function refreshStoredState() {
@@ -678,18 +795,37 @@ function refreshStoredState() {
     state.stonesWarning = "warning.stonesRefresh";
   }
   try {
-    state.scheduledActivities = readStoredItems(STORAGE_KEY, isValidStoredActivity, "slotId");
-    if (!bookingsReadable && state.storageWarning === "warning.planRead") state.storageWarning = null;
-    bookingsReadable = true;
-    if (state.removingBooking && !state.scheduledActivities.some((booking) => sameBooking(booking, state.removingBooking))) {
-      state.removingBooking = null;
-      state.storageWarning = "warning.bookingChanged";
+    state.plans = readPlans();
+    if (!plansReadable && state.storageWarning === "warning.planRead") state.storageWarning = null;
+    plansReadable = true;
+    if (state.removingPlan && !state.plans.some((plan) => samePlan(plan, state.removingPlan))) {
+      state.removingPlan = null;
+      state.storageWarning = "warning.planChanged";
     }
   } catch (error) {
-    console.error("Unable to refresh scheduled activities.", error);
-    bookingsReadable = false;
-    state.removingBooking = null;
+    console.error("Unable to refresh saved plans.", error);
+    plansReadable = false;
+    state.removingPlan = null;
     state.storageWarning = "warning.planRead";
+  }
+  try {
+    state.savedActivities = readStoredItems(ACTIVITIES_STORAGE_KEY, isValidSavedActivity, "id");
+    if (!activitiesReadable && state.savedActivitiesWarning === "warning.activitiesRead") state.savedActivitiesWarning = null;
+    activitiesReadable = true;
+    if (state.removingActivity && !state.savedActivities.some((activity) => sameSavedActivity(activity, state.removingActivity))) {
+      state.removingActivity = null;
+      state.savedActivitiesWarning = "warning.activityChanged";
+    }
+    if (state.pendingUseActivity && !state.savedActivities.some((activity) => sameSavedActivity(activity, state.pendingUseActivity))) {
+      state.pendingUseActivity = null;
+      state.savedActivitiesWarning = "warning.activityChanged";
+    }
+  } catch (error) {
+    console.error("Unable to refresh saved activities.", error);
+    activitiesReadable = false;
+    state.removingActivity = null;
+    state.pendingUseActivity = null;
+    state.savedActivitiesWarning = "warning.activitiesRead";
   }
   try {
     state.fireLogs = readStoredItems(FIRE_STORAGE_KEY, isValidFireLog, "id").filter((log) => isWarmFireLog(log));
@@ -703,15 +839,19 @@ function refreshStoredState() {
   }
 }
 
+function getUpcomingPlan() {
+  return [...state.plans].filter((plan) => domain.isUpcomingPlan(plan)).sort(domain.comparePlans)[0] ?? null;
+}
+
 function getTimeContext() {
-  return `${domain.localDateKey(new Date())}|${domain.createTimeSlots()[0].id}|${getUpcomingActivity()?.slotId ?? ""}`;
+  return `${domain.localDateKey(new Date())}|${getUpcomingPlan()?.id ?? ""}`;
 }
 
 function refreshVisibleState() {
-  if (state.saving || document.visibilityState !== "visible") return;
-  const previous = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning, state.fireLogs, state.fireWarning]);
+  if (state.saving || state.plansMigrating || document.visibilityState !== "visible") return;
+  const previous = JSON.stringify([state.stones, state.plans, state.savedActivities, state.savedActivitiesWarning, state.stonesWarning, state.storageWarning, state.fireLogs, state.fireWarning]);
   refreshStoredState();
-  const current = JSON.stringify([state.stones, state.scheduledActivities, state.stonesWarning, state.storageWarning, state.fireLogs, state.fireWarning]);
+  const current = JSON.stringify([state.stones, state.plans, state.savedActivities, state.savedActivitiesWarning, state.stonesWarning, state.storageWarning, state.fireLogs, state.fireWarning]);
   if (previous === current && renderedTimeContext === getTimeContext()) return;
   if (state.screen === "write") {
     const warning = appRoot.querySelector("[data-stones-warning]");
@@ -722,15 +862,17 @@ function refreshVisibleState() {
     return;
   }
   const active = document.activeElement;
-  const preferences = appRoot.querySelector(".activity-context__preferences");
-  if (preferences instanceof HTMLDetailsElement) state.preferencesPanelOpen = preferences.open;
+  const start = active?.selectionStart;
+  const end = active?.selectionEnd;
   render();
   if (!active || active === document.body) return;
   const replacement = active.id ? document.getElementById(active.id) :
     [...appRoot.querySelectorAll("[data-action]")].find((element) =>
       Object.entries(active.dataset).every(([key, value]) => element.dataset[key] === value));
-  if (replacement instanceof HTMLElement && !replacement.disabled) replacement.focus();
-  else focusTarget("section h2");
+  if (replacement instanceof HTMLElement && !replacement.disabled) {
+    replacement.focus();
+    if (typeof start === "number" && typeof end === "number") replacement.setSelectionRange(start, end);
+  } else focusTarget("section h2");
 }
 
 function formatDate(date, options) {
@@ -747,23 +889,14 @@ function formatTime(time) {
   return formatDate(new Date(2000, 0, 1, hour, minute), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-function formatActivityDetails(activity) {
-  return t("activity.details", { minutes: activity.durationMinutes, environment: t(activity.environment), equipment: t(activity.equipment) });
-}
-
-function getUpcomingActivity() {
-  const now = new Date();
-  return state.scheduledActivities
-    .filter((scheduled) => new Date(`${scheduled.date}T${scheduled.time}:00`) > now)
-    .sort((left, right) =>
-      `${left.date}T${left.time}`.localeCompare(`${right.date}T${right.time}`),
-    )[0] ?? null;
+function formatPlanDate(plan) {
+  const date = formatWeekday(plan.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  return `${date} · ${plan.time === null ? t("plan.noTime") : formatTime(plan.time)}`;
 }
 
 function renderHeader() {
-  const current = planningScreens.includes(state.screen) ? "planner" : state.screen === "write" ? "pile" : state.screen;
+  const current = state.screen === "write" ? "pile" : state.screen;
   const links = ["home", "pile", "planner", "paths", "fire"];
-  const back = { times: "planner", activities: "times", confirmation: "activities" }[state.screen];
   return `
     <header class="screen-header">
       <h1 id="screen-title"><button class="brand" type="button" data-action="navigate" data-screen="home" aria-label="${t("app.homeLabel")}">
@@ -779,56 +912,38 @@ function renderHeader() {
       </div>
     </header>
     ${state.localeWarning ? `<p class="storage-warning" role="alert">${t(state.localeWarning)}</p>` : ""}
-    ${back ? `<div class="back-row"><button class="text-action" type="button" data-action="back" data-screen="${back}"><span aria-hidden="true">←</span> ${t(`back.${back}`)}</button></div>` : ""}
   `;
 }
 
 function renderStorageWarning() {
-  return [state.storageWarning, state.preferencesWarning]
-    .filter(Boolean)
-    .map((warning) => `<p class="storage-warning" role="alert">${escapeHtml(t(warning))}</p>`)
-    .join("");
+  return state.storageWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.storageWarning))}</p>` : "";
 }
 
 function focusTarget(selector) {
   const target = appRoot.querySelector(selector);
-  if (target instanceof HTMLElement) {
-    target.focus();
-  }
+  if (target instanceof HTMLElement) target.focus();
 }
 
 function renderCalendar() {
   const monday = domain.startOfWeek(new Date());
-  const days = [0, 1, 2, 3, 4, 5, 6];
-
   return `
     <section class="week-calendar" aria-label="${t("week.heading")}">
       <h3>${t("week.heading")}</h3>
       <div class="week-calendar__days">
-        ${days
-          .map((index) => {
-            const date = new Date(monday);
-            date.setDate(monday.getDate() + index);
-            const dateKey = domain.localDateKey(date);
-            const label = formatWeekday(dateKey, { weekday: "short" });
-            const fullDate = formatWeekday(dateKey, { weekday: "long", day: "numeric", month: "long" });
-            const hasActivity = state.scheduledActivities.some(
-              (scheduled) => scheduled.date === dateKey,
-            );
-            return `
-              <div class="week-calendar__day" aria-label="${hasActivity ? t("week.dayLabel", { date: fullDate }) : fullDate}">
-                <span class="week-calendar__label">${label}</span>
-                <span class="week-calendar__date">${date.getDate()}</span>
-                <span class="week-calendar__marker${hasActivity ? " is-active" : ""}" aria-hidden="true"></span>
-              </div>
-            `;
-          })
-          .join("")}
+        ${[0, 1, 2, 3, 4, 5, 6].map((index) => {
+          const date = new Date(monday);
+          date.setDate(monday.getDate() + index);
+          const dateKey = domain.localDateKey(date);
+          const label = formatWeekday(dateKey, { weekday: "short" });
+          const fullDate = formatWeekday(dateKey, { weekday: "long", day: "numeric", month: "long" });
+          const hasPlan = state.plans.some((plan) => plan.date === dateKey);
+          return `<div class="week-calendar__day" aria-label="${hasPlan ? t("week.dayLabel", { date: fullDate }) : fullDate}">
+            <span class="week-calendar__label">${label}</span><span class="week-calendar__date">${date.getDate()}</span>
+            <span class="week-calendar__marker${hasPlan ? " is-active" : ""}" aria-hidden="true"></span>
+          </div>`;
+        }).join("")}
       </div>
-      <p class="week-calendar__legend">
-        <span class="week-calendar__marker is-active" aria-hidden="true"></span>
-        <span>${t("week.planned")}</span>
-      </p>
+      <p class="week-calendar__legend"><span class="week-calendar__marker is-active" aria-hidden="true"></span><span>${t("week.planned")}</span></p>
     </section>
   `;
 }
@@ -836,8 +951,7 @@ function renderCalendar() {
 function renderHomeScreen() {
   const landing = landings[state.landingIndex];
   const kept = state.stones.some((stone) => stone.sourceId === landing.id);
-  const upcoming = getUpcomingActivity();
-  const activity = upcoming ? getActivity(upcoming.activityId) : null;
+  const upcoming = getUpcomingPlan();
   const today = new Date();
   const dateLabel = formatDate(today, { weekday: "long", day: "numeric", month: "long" });
   appRoot.innerHTML = `
@@ -862,51 +976,52 @@ function renderHomeScreen() {
             <button class="text-action" type="button" data-action="next-landing">${escapeHtml(t("home.another"))} <span aria-hidden="true">↻</span></button>
           </div>
           <p class="prototype-note">${escapeHtml(t("home.selectionNote"))}</p>
-          ${renderStonesWarning()}
-          ${renderDraftWarning()}
+          ${renderStonesWarning()}${renderDraftWarning()}
         </article>
         <aside class="day-aside" aria-label="${escapeHtml(t("home.otherPaths"))}">
           <article class="day-plan">
             <p class="eyebrow">${escapeHtml(t("home.yourDay"))}</p>
-            <h3>${activity ? escapeHtml(t(activity.name)) : escapeHtml(t("home.dayIsYours"))}</h3>
-            <p>${activity ? `${escapeHtml(formatWeekday(upcoming.date, { weekday: "long", day: "numeric", month: "short" }))} · ${escapeHtml(formatTime(upcoming.time))}<br>${formatActivityDetails(activity)}` : escapeHtml(t("home.planningHint"))}</p>
+            <h3>${escapeHtml(upcoming ? upcoming.title : t("home.dayIsYours"))}</h3>
+            <p>${escapeHtml(upcoming ? formatPlanDate(upcoming) : t("home.planningHint"))}</p>
             <button class="text-action" type="button" data-action="navigate" data-screen="planner">${escapeHtml(t("home.toPlanning"))} <span aria-hidden="true">→</span></button>
           </article>
-          <article class="pile-invitation">
-            ${renderCairnMark()}
+          <article class="pile-invitation">${renderCairnMark()}
             <div><h3>${escapeHtml(t("home.pileTitle"))}</h3><p>${escapeHtml(t("home.pileHint"))}</p>
               <button class="text-action" type="button" data-action="navigate" data-screen="pile">${escapeHtml(t("home.visitPile"))} <span aria-hidden="true">→</span></button>
             </div>
           </article>
         </aside>
       </div>
-    </section>
-    ${renderFooter()}
+    </section>${renderFooter()}
   `;
   appRoot.dataset.screen = "home";
 }
 
-function renderWritingBackup() {
-  const preview = state.writingImport;
+function renderBackup() {
+  const preview = state.backupImport;
   return `
-    <section class="writing-backup" aria-labelledby="writing-backup-heading">
-      <h3 id="writing-backup-heading" tabindex="-1">${escapeHtml(t("backup.title"))}</h3>
-      <p class="prototype-note" id="writing-backup-scope">${escapeHtml(t("backup.scope"))}</p>
+    <section class="writing-backup" aria-labelledby="backup-heading">
+      <h3 id="backup-heading" tabindex="-1">${escapeHtml(t("backup.title"))}</h3>
+      <p class="prototype-note" id="backup-scope">${escapeHtml(t("backup.scope"))}</p>
       <div class="form-actions">
-        <button class="quiet-action" type="button" data-action="export-writing" ${state.backupReading ? "disabled" : ""}>${escapeHtml(t("backup.download"))}</button>
-        <label class="quiet-action backup-file-control" for="writing-backup-file">${escapeHtml(t("backup.choose"))}<input class="visually-hidden" id="writing-backup-file" type="file" accept=".json,application/json" aria-label="${escapeHtml(t("backup.choose"))}" aria-describedby="writing-backup-scope" ${state.backupReading ? "disabled" : ""}></label>
+        <button class="quiet-action" type="button" data-action="export-backup" ${state.backupReading ? "disabled" : ""}>${escapeHtml(t("backup.download"))}</button>
+        <label class="quiet-action backup-file-control" for="backup-file">${escapeHtml(t("backup.choose"))}<input class="visually-hidden" id="backup-file" type="file" accept=".json,application/json" aria-label="${escapeHtml(t("backup.choose"))}" aria-describedby="backup-scope" ${state.backupReading ? "disabled" : ""}></label>
       </div>
       ${state.backupReading ? `<p class="prototype-note" role="status">${escapeHtml(t("backup.reading"))}</p>` : ""}
-      ${state.writingBackupWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.writingBackupWarning))}</p>` : ""}
-      ${state.writingBackupNotice ? `<p class="prototype-note" role="status">${escapeHtml(t(state.writingBackupNotice.key, state.writingBackupNotice.values))}</p>` : ""}
+      ${state.backupWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.backupWarning))}</p>` : ""}
+      ${state.backupNotice ? `<p class="prototype-note" role="status">${escapeHtml(t(state.backupNotice.key, state.backupNotice.values))}</p>` : ""}
       ${preview ? `<div class="backup-preview" role="group" aria-label="${escapeHtml(t("backup.preview"))}">
         <p>${escapeHtml(t("backup.file", { name: preview.fileName }))}</p>
         <p>${escapeHtml(t(preview.backup.stones.length === 1 ? "backup.contentsOne" : "backup.contents", { count: preview.backup.stones.length, checkpoint: t(preview.backup.checkpoint ? "backup.hasCheckpoint" : "backup.noCheckpoint") }))}</p>
+        <p>${escapeHtml(t(preview.backup.hasPlans ? (preview.backup.plans.length === 1 ? "backup.onePlan" : "backup.planContents") : "backup.writingOnly", { count: preview.backup.plans.length }))}</p>
+        <p>${escapeHtml(t(preview.backup.hasActivities ? (preview.backup.activities.length === 1 ? "backup.oneActivity" : "backup.activityContents") : "backup.noActivities", { count: preview.backup.activities.length }))}</p>
         <p>${escapeHtml(t("backup.rule"))}</p>
         <div class="form-actions">
-          <button class="quiet-action" type="button" data-action="restore-writing-stones" ${preview.stonesRestored || !preview.backup.stones.length ? "disabled" : ""}>${escapeHtml(t(preview.stonesRestored ? "backup.stonesDone" : "backup.restoreStones"))}</button>
-          <button class="quiet-action" type="button" data-action="restore-writing-draft" ${preview.checkpointRestored || !preview.backup.checkpoint ? "disabled" : ""}>${escapeHtml(t(preview.checkpointRestored ? "backup.draftDone" : "backup.restoreDraft"))}</button>
-          <button class="text-action" type="button" data-action="cancel-writing-import">${escapeHtml(t("backup.cancel"))}</button>
+          <button class="quiet-action" type="button" data-action="restore-stones" ${preview.stonesRestored || !preview.backup.stones.length ? "disabled" : ""}>${escapeHtml(t(preview.stonesRestored ? "backup.stonesDone" : "backup.restoreStones"))}</button>
+          <button class="quiet-action" type="button" data-action="restore-checkpoint" ${preview.checkpointRestored || !preview.backup.checkpoint ? "disabled" : ""}>${escapeHtml(t(preview.checkpointRestored ? "backup.draftDone" : "backup.restoreDraft"))}</button>
+          ${preview.backup.hasPlans ? `<button class="quiet-action" type="button" data-action="restore-plans" ${preview.plansRestored || !preview.backup.plans.length || state.plansMigrating ? "disabled" : ""}>${escapeHtml(t(preview.plansRestored ? "backup.plansDone" : "backup.restorePlans"))}</button>` : ""}
+          ${preview.backup.hasActivities ? `<button class="quiet-action" type="button" data-action="restore-activities" ${preview.activitiesRestored || !preview.backup.activities.length ? "disabled" : ""}>${escapeHtml(t(preview.activitiesRestored ? "backup.activitiesDone" : "backup.restoreActivities"))}</button>` : ""}
+          <button class="text-action" type="button" data-action="cancel-backup-import">${escapeHtml(t("backup.cancel"))}</button>
         </div>
       </div>` : ""}
     </section>
@@ -920,23 +1035,21 @@ function renderPileScreen() {
       <p class="eyebrow">${escapeHtml(t("pile.private"))}</p>
       <div class="page-title-row"><h2 id="pile-heading" tabindex="-1">${escapeHtml(t("pile.title"))}</h2><button class="quiet-action" type="button" data-action="navigate" data-screen="write">${escapeHtml(t("action.write"))}</button></div>
       <p class="intro-copy">${escapeHtml(t("pile.intro"))}</p>
-      ${renderStonesWarning()}
-      ${renderDraftWarning()}
+      ${renderStonesWarning()}${renderDraftWarning()}
       ${state.stones.length ? `<div class="stone-list">${state.stones.map((stone) => {
         const source = landings.find((landing) => landing.id === stone.sourceId);
         return `<article class="kept-stone">
           <p class="eyebrow">${stone.kind === "own" ? escapeHtml(t("pile.ownWords")) : `${escapeHtml(t("home.from"))} · ${escapeHtml(source.author)}`} <span class="stone-date">${escapeHtml(formatDate(new Date(stone.createdAt), { day: "numeric", month: "short", year: "numeric" }))}</span></p>
           <p class="stone-text" ${source ? 'lang="en"' : ""}>${escapeHtml(stone.text)}</p>
           <div class="stone-bottom">${source ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(source.title)} <span aria-hidden="true">↗</span></a>` : `<span class="muted">${escapeHtml(t("pile.privateNote"))}</span>`}
-            ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="${escapeHtml(t('pile.removeLabel',{text:stone.text.slice(0,60)}))}">${escapeHtml(t("action.remove"))}</button>` : ""}
+            ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="${escapeHtml(t("pile.removeLabel", { text: stone.text.slice(0, 60) }))}">${escapeHtml(t("action.remove"))}</button>` : ""}
           </div>
           ${state.removingStoneId === stone.id ? `<div class="stone-removal" role="group" aria-label="${escapeHtml(t("pile.removeQuestion"))}"><p>${escapeHtml(t("pile.removePrompt"))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-removal">${escapeHtml(t("pile.keep"))}</button><button class="text-action" type="button" data-action="confirm-removal">${escapeHtml(t("pile.confirmRemove"))}</button></div></div>` : ""}
         </article>`;
       }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>${escapeHtml(t("pile.emptyTitle"))}</h3><p>${escapeHtml(t("pile.emptyFirst"))}<br>${escapeHtml(t("pile.emptyLast"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))} <span aria-hidden="true">→</span></button></div>`}
       <div class="privacy-note"><p>${escapeHtml(t("pile.storageNote"))}</p>${state.stones.length ? `<button class="quiet-action" type="button" data-action="export-stones">${escapeHtml(t("action.export"))}</button>` : ""}</div>
-      ${renderWritingBackup()}
-    </section>
-    ${renderFooter()}
+      ${renderBackup()}
+    </section>${renderFooter()}
   `;
   appRoot.dataset.screen = "pile";
 }
@@ -954,15 +1067,13 @@ function renderWriteScreen() {
         <label for="stone-text">${escapeHtml(t("write.label"))}</label>
         <textarea id="stone-text" name="text" maxlength="4000" rows="7" aria-describedby="stone-help" placeholder="${escapeHtml(t("write.placeholder"))}">${escapeHtml(state.draft)}</textarea>
         <p id="stone-help">${escapeHtml(t("write.help"))}</p>
-        ${renderStonesWarning()}
-        ${renderDraftWarning()}
+        ${renderStonesWarning()}${renderDraftWarning()}
         <div class="form-actions"><button class="quiet-action" type="button" data-action="keep-draft" aria-describedby="draft-help" ${!state.draft.trim() || !draftReadable || checkpointKept ? "disabled" : ""}>${escapeHtml(t(checkpointKept ? "write.checkpointKept" : "write.checkpoint"))}</button></div>
         <p class="prototype-note" id="draft-help">${escapeHtml(t("write.checkpointHelp"))}</p>
         ${state.draftCheckpoint ? `<p class="prototype-note">${escapeHtml(t("write.checkpointStatus", { date: formatDate(new Date(state.draftCheckpoint.savedAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }))}</p>` : ""}
         <div class="form-actions"><button class="solid-action" type="submit" ${!state.draft.trim() || !stonesReadable ? "disabled" : ""}>${escapeHtml(t("write.save"))}</button><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))}</button></div>
       </form>
-    </section>
-    ${renderFooter()}
+    </section>${renderFooter()}
   `;
   appRoot.dataset.screen = "write";
 }
@@ -983,8 +1094,7 @@ function renderPathsScreen() {
           <article><p class="eyebrow">${escapeHtml(t("paths.mountainEyebrow"))}</p><h3>${escapeHtml(t("paths.mountainTitle"))}</h3><p>${escapeHtml(t("paths.mountainText"))}</p><p class="prototype-note">${escapeHtml(t("paths.mountainNote"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="pile">${escapeHtml(t("paths.toPile"))} <span aria-hidden="true">→</span></button></article>
         </div>
       </div>
-    </section>
-    ${renderFooter()}
+    </section>${renderFooter()}
   `;
   appRoot.dataset.screen = "paths";
 }
@@ -999,667 +1109,153 @@ function renderFireScreen() {
       <p class="intro-copy">${escapeHtml(t("fire.intro"))}</p>
       <p class="fire-welcome">${escapeHtml(t("fire.welcome"))}</p>
       ${renderFireWarning()}
-      <div class="fire-suggestions">
-        <p class="eyebrow">${escapeHtml(t("fire.suggestionEyebrow"))}</p>
-        <p>${escapeHtml(t("fire.suggestion1"))}</p>
-        <p>${escapeHtml(t("fire.suggestion2"))}</p>
-        <p>${escapeHtml(t("fire.suggestion3"))}</p>
-      </div>
+      <div class="fire-suggestions"><p class="eyebrow">${escapeHtml(t("fire.suggestionEyebrow"))}</p><p>${escapeHtml(t("fire.suggestion1"))}</p><p>${escapeHtml(t("fire.suggestion2"))}</p><p>${escapeHtml(t("fire.suggestion3"))}</p></div>
       <form id="fire-log-form" class="stone-form">
         <label for="fire-log-text">${escapeHtml(t("fire.label"))}</label>
         <textarea id="fire-log-text" name="text" maxlength="4000" rows="5" aria-describedby="fire-log-help" placeholder="${escapeHtml(t("fire.placeholder"))}">${escapeHtml(state.fireDraft)}</textarea>
         <p id="fire-log-help">${escapeHtml(t("fire.help"))}</p>
         <div class="form-actions"><button class="solid-action" type="submit" id="fire-log-submit" ${!state.fireDraft.trim() || !fireReadable ? "disabled" : ""}>${escapeHtml(t("fire.save"))}</button></div>
       </form>
-      <div class="fire-logs">
-        <h3 class="fire-logs__heading">${escapeHtml(t("fire.logsHeading"))}</h3>
-        ${state.fireLogs.length ? state.fireLogs.map((log) => `<article class="fire-log">
-            <p class="eyebrow"><span class="stone-date">${escapeHtml(formatDate(new Date(log.createdAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }))}</span></p>
-            <p class="fire-log__text">${escapeHtml(log.text)}</p>
-          </article>`).join("") : `<div class="pile-empty"><h3>${escapeHtml(t("fire.emptyTitle"))}</h3><p>${escapeHtml(t("fire.emptyBody"))}</p></div>`}
+      <div class="fire-logs"><h3 class="fire-logs__heading">${escapeHtml(t("fire.logsHeading"))}</h3>
+        ${state.fireLogs.length ? state.fireLogs.map((log) => `<article class="fire-log"><p class="eyebrow"><span class="stone-date">${escapeHtml(formatDate(new Date(log.createdAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }))}</span></p><p class="fire-log__text">${escapeHtml(log.text)}</p></article>`).join("") : `<div class="pile-empty"><h3>${escapeHtml(t("fire.emptyTitle"))}</h3><p>${escapeHtml(t("fire.emptyBody"))}</p></div>`}
       </div>
       ${state.clearingFire && state.fireLogs.length ? `<div class="fire-removal" role="group" aria-label="${escapeHtml(t("fire.clearQuestion"))}"><p>${escapeHtml(t("fire.clearPrompt"))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-fire-clear">${escapeHtml(t("fire.keepLog"))}</button><button class="text-action" type="button" data-action="confirm-fire-clear">${escapeHtml(t("fire.confirmClear"))}</button></div></div>` : `<div class="privacy-note"><p>${escapeHtml(t("fire.storageNote"))}</p>${state.fireLogs.length ? `<button class="quiet-action" type="button" data-action="clear-fire">${escapeHtml(t("fire.clear"))}</button>` : ""}</div>`}
       <p class="prototype-note">${escapeHtml(t("fire.windowNote", { days: FIRE_WINDOW_DAYS }))}</p>
-    </section>
-    ${renderFooter()}
+    </section>${renderFooter()}
   `;
   appRoot.dataset.screen = "fire";
 }
 
-function renderSavedBooking(booking) {
-  const activity = getActivity(booking.activityId);
-  const description = {
-    activity: t(activity.name),
-    date: formatWeekday(booking.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }),
-    time: formatTime(booking.time),
-  };
-  const removing = sameBooking(booking, state.removingBooking);
-  return `
-    <li class="saved-booking">
-      <div class="saved-booking__row">
-        <div class="saved-booking__details">
-          <h5 class="saved-booking__title">${escapeHtml(description.activity)}</h5>
-          <p><time datetime="${booking.date}T${booking.time}">${escapeHtml(description.date)} · ${escapeHtml(description.time)}</time></p>
-          <p>${escapeHtml(formatActivityDetails(activity))}</p>
-        </div>
-        ${removing ? "" : `<button class="text-action" type="button" data-action="remove-booking" data-booking-id="${escapeHtml(booking.slotId)}" aria-label="${escapeHtml(t("bookings.removeLabel", description))}">${t("action.remove")}</button>`}
-      </div>
-      ${removing ? `<div class="booking-removal" role="group" aria-label="${escapeHtml(t("bookings.removeLabel", description))}">
-        <p>${escapeHtml(t("bookings.removePrompt", description))}</p>
-        ${renderStorageWarning()}
-        <div class="form-actions">
-          <button class="quiet-action" type="button" data-action="cancel-booking-removal">${t("bookings.keep")}</button>
-          <button class="text-action" type="button" data-action="confirm-booking-removal">${t("bookings.confirmRemove")}</button>
-        </div>
-      </div>` : ""}
-    </li>
-  `;
+function renderSavedPlan(plan) {
+  const removing = samePlan(plan, state.removingPlan);
+  const description = { title: plan.title, date: formatPlanDate(plan) };
+  const disabled = !plansReadable || legacyMigrationPending || state.plansMigrating;
+  return `<li class="saved-booking">
+    <div class="saved-booking__row"><div class="saved-booking__details">
+      <h5 class="saved-booking__title">${escapeHtml(plan.title)}</h5>
+      <p><time datetime="${plan.date}${plan.time === null ? "" : `T${plan.time}`}">${escapeHtml(description.date)}</time></p>
+      ${plan.notes ? `<p class="plan-notes">${escapeHtml(plan.notes)}</p>` : ""}
+    </div>${removing ? "" : `<button class="text-action" type="button" data-action="remove-plan" data-plan-id="${escapeHtml(plan.id)}" aria-label="${escapeHtml(t("plans.removeLabel", description))}" ${disabled ? "disabled" : ""}>${t("action.remove")}</button>`}</div>
+    ${removing ? `<div class="booking-removal" role="group" aria-label="${escapeHtml(t("plans.removeLabel", description))}"><p>${escapeHtml(t("plans.removePrompt", description))}</p>${renderStorageWarning()}<div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-plan-removal">${t("plans.keep")}</button><button class="text-action" type="button" data-action="confirm-plan-removal">${t("plans.confirmRemove")}</button></div></div>` : ""}
+  </li>`;
 }
 
-function renderSavedBookings() {
+function renderSavedPlans() {
+  const plans = [...state.plans].sort(domain.comparePlans);
   const now = new Date();
-  const bookings = [...state.scheduledActivities].sort((left, right) =>
-    `${left.date}T${left.time}`.localeCompare(`${right.date}T${right.time}`));
-  const upcoming = bookings.filter((booking) => new Date(`${booking.date}T${booking.time}:00`) > now);
-  const earlier = bookings.filter((booking) => new Date(`${booking.date}T${booking.time}:00`) <= now).reverse();
-  return `
-    <section class="saved-plans" aria-labelledby="bookings-heading">
-      <h3 id="bookings-heading" tabindex="-1">${t("bookings.heading")}</h3>
-      ${!bookingsReadable ? `<p class="booking-empty">${t("bookings.unavailable")}</p>` : bookings.length ? [
-        { key: "upcoming", items: upcoming },
-        { key: "earlier", items: earlier },
-      ].filter((group) => group.items.length).map((group) => `
-        <div class="booking-group">
-          <h4>${t(`bookings.${group.key}`)}</h4>
-          ${group.key === "earlier" ? `<p class="booking-group__note">${t("bookings.earlierNote")}</p>` : ""}
-          <ul class="booking-list">${group.items.map(renderSavedBooking).join("")}</ul>
-        </div>
-      `).join("") : `<p class="booking-empty">${t("bookings.empty")}</p>`}
-    </section>
-  `;
+  const upcoming = plans.filter((plan) => domain.isUpcomingPlan(plan, now));
+  const earlier = plans.filter((plan) => !domain.isUpcomingPlan(plan, now)).reverse();
+  return `<section class="saved-plans" aria-labelledby="plans-heading">
+    <h3 id="plans-heading" tabindex="-1">${t("plans.heading")}</h3>
+    ${!plansReadable ? `<p class="booking-empty">${t("plans.unavailable")}</p>` : plans.length ? [
+      { key: "upcoming", items: upcoming }, { key: "earlier", items: earlier },
+    ].filter((group) => group.items.length).map((group) => `<div class="booking-group"><h4>${t(`plans.${group.key}`)}</h4>${group.key === "earlier" ? `<p class="booking-group__note">${t("plans.earlierNote")}</p>` : ""}<ul class="booking-list">${group.items.map(renderSavedPlan).join("")}</ul></div>`).join("") : `<p class="booking-empty">${t("plans.empty")}</p>`}
+  </section>`;
+}
+
+function renderSavedActivities() {
+  return `<section class="saved-activities" aria-labelledby="activities-heading">
+    <h3 id="activities-heading" tabindex="-1">${t("activities.title")}</h3>
+    <p class="prototype-note">${t("activities.help")}</p>
+    ${state.savedActivitiesWarning ? `<p class="storage-warning" role="alert">${escapeHtml(t(state.savedActivitiesWarning))}</p>` : ""}
+    ${!activitiesReadable ? `<p class="booking-empty">${t("activities.unavailable")}</p>` : state.savedActivities.length ? `<ul class="booking-list">${state.savedActivities.map((activity, index) => {
+      const removing = sameSavedActivity(activity, state.removingActivity);
+      const choosing = sameSavedActivity(activity, state.pendingUseActivity);
+      const description = { title: activity.title };
+      return `<li class="saved-activity"><div class="saved-activity__row"><div class="saved-activity__details">
+        <h4 class="saved-activity__title">${escapeHtml(activity.title)}</h4>
+        ${activity.notes ? `<p class="saved-activity__notes" id="activity-notes-${index}">${escapeHtml(activity.notes)}</p>` : ""}
+      </div>${removing || choosing ? "" : `<div class="saved-activity__actions">
+        <button class="text-action" type="button" data-action="use-activity" data-activity-id="${escapeHtml(activity.id)}" aria-label="${escapeHtml(t("activity.useLabel", description))}" ${activity.notes ? `aria-describedby="activity-notes-${index}"` : ""}>${t("activity.use")}</button>
+        <button class="text-action" type="button" data-action="remove-activity" data-activity-id="${escapeHtml(activity.id)}" aria-label="${escapeHtml(t("activity.removeLabel", description))}">${t("action.remove")}</button>
+      </div>`}</div>
+      ${removing ? `<div class="booking-removal" role="group" aria-label="${escapeHtml(t("activity.removeLabel", description))}"><p>${escapeHtml(t("activity.removePrompt", description))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-activity-removal">${t("activity.keepSaved")}</button><button class="text-action" type="button" data-action="confirm-activity-removal">${t("activity.confirmRemove")}</button></div></div>` : ""}
+      ${choosing ? `<div class="booking-removal" role="group" aria-label="${escapeHtml(t("activity.useLabel", description))}"><p>${escapeHtml(t("activity.replacePrompt", description))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-use-activity">${t("activity.keepWords")}</button><button class="text-action" type="button" data-action="confirm-use-activity">${t("activity.confirmUse")}</button></div></div>` : ""}
+      </li>`;
+    }).join("")}</ul>` : `<p class="booking-empty">${t("activities.empty")}</p>`}
+  </section>`;
 }
 
 function renderPlannerScreen() {
-  const upcoming = getUpcomingActivity();
-  const activity = upcoming ? getActivity(upcoming.activityId) : null;
-  const weeklyAwareness = domain.getWeeklyAwareness(state.scheduledActivities);
-  const weeklyGuidance = {
-    ...domain.getWeeklyGuidance(weeklyAwareness),
-    message: t(weeklyAwareness.activitiesThisWeek === 1 ? "week.one" : "week.many", { count: weeklyAwareness.activitiesThisWeek }),
-  };
-  const weeklyPresentation = { ...weeklyAwareness, label: t(`week.${weeklyAwareness.label}`) };
-  const upcomingTitle = upcoming && activity
-    ? `${formatWeekday(upcoming.date, { weekday: "long", day: "numeric", month: "short" })} ${formatTime(upcoming.time)} · ${t(activity.name)}`
-    : t("planner.empty");
-  const upcomingDetails = upcoming && activity
-    ? formatActivityDetails(activity)
-    : t("planner.emptyHint");
-
+  const upcoming = getUpcomingPlan();
+  const weeklyCount = domain.getWeeklyPlanCount(state.plans);
+  const draft = state.planDraft;
+  const disabled = !plansReadable || legacyMigrationPending || state.plansMigrating;
   appRoot.innerHTML = `
     ${renderHeader()}
     <section class="planner-screen" aria-labelledby="planner-heading">
       <p class="eyebrow">${t("planner.eyebrow")}</p>
       <h2 id="planner-heading" tabindex="-1">${t("planner.title")}</h2>
       <p class="intro-copy">${t("planner.intro")}</p>
-      <p class="prototype-note">${t("planner.sampleNote")}</p>
-      ${renderCalendar()}
-      <article class="upcoming-card">
-        <img class="upcoming-card__icon" src="../assets/activity-home.svg" alt="">
-        <div class="upcoming-card__content">
-          <p class="upcoming-card__eyebrow">${t("planner.upcoming")}</p>
-          <p class="upcoming-card__title">${upcomingTitle}</p>
-          <p class="upcoming-card__details">${upcomingDetails}</p>
-        </div>
-      </article>
-      ${renderWeeklySummary(weeklyPresentation, weeklyGuidance, t("week.heading"))}
-      ${state.removingBooking ? "" : renderStorageWarning()}
-      <button class="primary-action" type="button" data-action="show-times">${t("planner.showTimes")}</button>
-      ${renderSavedBookings()}
-    </section>
-    ${renderFooter()}
+      ${plansReadable ? `${renderCalendar()}
+        <article class="upcoming-card"><div class="upcoming-card__content"><p class="upcoming-card__eyebrow">${t("planner.upcoming")}</p><p class="upcoming-card__title">${escapeHtml(upcoming ? upcoming.title : t("planner.empty"))}</p><p class="upcoming-card__details">${escapeHtml(upcoming ? formatPlanDate(upcoming) : t("planner.emptyHint"))}</p></div></article>
+        ${renderWeeklySummary(t("week.heading"), t(weeklyCount === 1 ? "week.one" : "week.many", { count: weeklyCount }))}` : ""}
+      ${state.removingPlan && plansReadable ? "" : renderStorageWarning()}
+      ${state.plansMigrating ? `<p class="prototype-note" role="status">${t("plan.migrating")}</p>` : legacyMigrationPending ? `<button class="quiet-action" type="button" data-action="retry-plan-migration">${t("plan.retryMigration")}</button>` : ""}
+      <form id="plan-form" class="plan-form" aria-labelledby="plan-form-heading">
+        <h3 id="plan-form-heading">${t("plan.add")}</h3>
+        <label for="plan-title">${t("plan.title")}</label>
+        <input id="plan-title" name="title" data-plan-field="title" type="text" maxlength="160" required value="${escapeHtml(draft.title)}" placeholder="${escapeHtml(t("plan.placeholder"))}">
+        <div class="plan-form__date-time"><div><label for="plan-date">${t("plan.date")}</label><input id="plan-date" name="date" data-plan-field="date" type="date" required value="${escapeHtml(draft.date)}"></div><div><label for="plan-time">${t("plan.time")}</label><input id="plan-time" name="time" data-plan-field="time" type="time" value="${escapeHtml(draft.time)}"></div></div>
+        <label for="plan-notes">${t("plan.notes")}</label>
+        <textarea id="plan-notes" name="notes" data-plan-field="notes" rows="4" maxlength="4000">${escapeHtml(draft.notes)}</textarea>
+        <p class="prototype-note" id="plan-help">${t("plan.help")}</p>
+        <div class="form-actions"><button class="solid-action" type="submit" aria-describedby="plan-help" ${disabled || !draft.title.trim() || !draft.date ? "disabled" : ""}>${t("plan.save")}</button><button class="quiet-action" type="button" data-action="keep-activity" ${!activitiesReadable || !draft.title.trim() || isActivityKept() ? "disabled" : ""}>${t(isActivityKept() ? "activity.kept" : "activity.keep")}</button></div>
+      </form>
+      ${renderSavedActivities()}${renderSavedPlans()}${renderBackup()}
+    </section>${renderFooter()}
   `;
   appRoot.dataset.screen = "planner";
 }
 
-function renderTimeSlot(slot, selectedTimeId) {
-  const selected = slot.id === selectedTimeId;
-  const dayLabel = formatWeekday(slot.date, { weekday: "long", day: "numeric", month: "short" });
-  return `
-    <li>
-      <button
-        class="time-slot-card"
-        type="button"
-        data-action="select-time"
-        data-time-id="${slot.id}"
-        aria-pressed="${selected}"
-        aria-label="${t("times.slotLabel", { date: dayLabel, time: formatTime(slot.time), minutes: slot.durationMinutes })}"
-      >
-        <img class="time-slot-card__icon" src="../assets/activity-time.svg" alt="">
-        <span class="time-slot-card__content">
-          <span>${dayLabel}</span>
-          <span>${formatTime(slot.time)}</span>
-        </span>
-        <span class="selection-indicator${selected ? " is-selected" : ""}" aria-hidden="true">
-          <img src="../assets/selection-time.svg" alt="">
-        </span>
-      </button>
-    </li>
-  `;
-}
-
-function renderTimeScreen() {
-  const availableSlots = getAvailableTimeSlots();
-  const hasSelection = getTimeSlot(state.selectedTimeId) !== null;
-
-  appRoot.innerHTML = `
-    ${renderHeader()}
-    <section class="time-screen" aria-labelledby="time-heading" data-node-id="197:387">
-      <h2 class="screen-title-pill" id="time-heading" tabindex="-1">${t(availableSlots.length > 0 ? "times.title" : "times.emptyTitle")}</h2>
-      ${availableSlots.length > 0 ? `<p class="time-screen__hint">${t("times.hint")}</p>` : ""}
-      ${renderStorageWarning()}
-      ${
-        availableSlots.length > 0
-          ? `
-            <ul class="time-slot-list">
-              ${availableSlots.map((slot) => renderTimeSlot(slot, state.selectedTimeId)).join("")}
-            </ul>
-            <button class="primary-action" type="button" data-action="confirm-time" ${hasSelection ? "" : "disabled"}>
-              ${t("action.continue")}
-            </button>
-          `
-          : `
-            <div class="empty-state">
-              <img class="empty-state__illustration" src="../assets/empty-state-sloth.png" alt="">
-              <p class="empty-message">${t("times.full")}</p>
-            </div>
-            <button class="primary-action" type="button" data-action="reset-plan">${t("times.reset")}</button>
-          `
-      }
-    </section>
-  `;
-  appRoot.dataset.screen = "times";
-}
-
-function renderContextCapture() {
-  const { location, equipment } = state.userPreferences;
-  const equipmentOptions = Object.entries(domain.equipmentLabels);
-  const noEquipmentSelected = equipment !== null && equipment.length === 0;
-
-  return `
-    <section class="activity-context" aria-label="${escapeHtml(t("context.label"))}">
-      <fieldset class="activity-context__energy">
-        <legend>${t("context.energyQuestion")} <span>${t("context.optional")}</span></legend>
-        <div class="activity-context__choices">
-          ${Object.entries(domain.energyLabels)
-            .map(
-              ([value, label]) => `
-                <label class="activity-context__choice" for="context-energy-${value}">
-                  <input
-                    id="context-energy-${value}"
-                    type="radio"
-                    name="booking-energy"
-                    value="${value}"
-                    data-context-field="energy"
-                    ${state.energyLevel === value ? "checked" : ""}
-                  >
-                  <span>${t(label)}</span>
-                </label>
-              `,
-            )
-            .join("")}
-        </div>
-      </fieldset>
-      <details class="activity-context__preferences" ${state.preferencesPanelOpen ? "open" : ""}>
-        <summary>${t("context.preferences")}</summary>
-        <p class="activity-context__help">${t("context.preferencesHint")}</p>
-        <label class="activity-context__label" for="context-location">${t("context.location")}</label>
-        <select id="context-location" data-context-field="location">
-          <option value="" ${location === null ? "selected" : ""}>${t("context.noPreference")}</option>
-          ${Object.entries(domain.locationLabels)
-            .map(
-              ([value, label]) =>
-                `<option value="${value}" ${location === value ? "selected" : ""}>${t(label)}</option>`,
-            )
-            .join("")}
-        </select>
-        <fieldset class="activity-context__equipment">
-          <legend>${t("context.equipment")}</legend>
-          <p class="activity-context__help">${t("context.equipmentHint")}</p>
-          <div class="activity-context__choices">
-            ${equipmentOptions
-              .map(
-                ([value, label]) => `
-                  <label class="activity-context__choice" for="context-equipment-${value}">
-                    <input
-                      id="context-equipment-${value}"
-                      type="checkbox"
-                      value="${value}"
-                      data-context-field="equipment"
-                      ${equipment?.includes(value) ? "checked" : ""}
-                    >
-                    <span>${t(label)}</span>
-                  </label>
-                `,
-              )
-              .join("")}
-            <label class="activity-context__choice" for="context-equipment-none">
-              <input
-                id="context-equipment-none"
-                type="checkbox"
-                value="none"
-                data-context-field="equipment"
-                ${noEquipmentSelected ? "checked" : ""}
-              >
-              <span>${t("equipment.none")}</span>
-            </label>
-          </div>
-        </fieldset>
-      </details>
-      <p class="activity-context__note">${t("context.note")}</p>
-    </section>
-  `;
-}
-
-function getMatchExplanations(recommendation, selectedTime) {
-  const { activity, matchFactors } = recommendation;
-  const energyPreference = state.energyLevel;
-  const locationPreference = state.userPreferences.location;
-  const equipmentPreference = state.userPreferences.equipment;
-  const translateOptionalLabel = (key) => (key ? t(key) : "");
-  const activityEnergy = translateOptionalLabel(domain.energyLabels[activity.energyLevel]);
-  const selectedEnergy = translateOptionalLabel(domain.energyLabels[energyPreference]);
-  const activityLocation = translateOptionalLabel(domain.locationLabels[activity.location]);
-  const selectedLocation = translateOptionalLabel(domain.locationLabels[locationPreference]);
-  const equipmentLabel = translateOptionalLabel(domain.equipmentLabels[activity.requiredEquipment]);
-  const energyDetail =
-    matchFactors.energy === "match"
-      ? t("match.energyMatch", { activity: activityEnergy })
-      : matchFactors.energy === "mismatch"
-        ? t("match.energyMismatch", { activity: activityEnergy, selected: selectedEnergy })
-        : energyPreference === null
-          ? activity.energyLevel === null
-            ? t("match.energyNeither")
-            : t("match.energyNotChosen", { activity: activityEnergy })
-          : t("match.energyNotLabelled");
-  const locationDetail =
-    matchFactors.location === "match"
-      ? t("match.locationMatch", { selected: selectedLocation })
-      : matchFactors.location === "mismatch"
-        ? t("match.locationMismatch", { activity: activityLocation, selected: selectedLocation })
-        : locationPreference === null
-          ? activity.location === null
-            ? t("match.locationNeither")
-            : t("match.locationNotChosen", { activity: activityLocation })
-          : t("match.locationNotLabelled");
-  const equipmentDetail =
-    activity.requiredEquipment === null
-      ? t("equipment.notNeeded")
-      : matchFactors.equipment === "match"
-        ? t("match.equipmentMatch", { equipment: equipmentLabel })
-        : matchFactors.equipment === "mismatch"
-          ? equipmentPreference.length === 0
-            ? t("match.equipmentNone", { equipment: equipmentLabel })
-            : t("match.equipmentMissing", { equipment: equipmentLabel })
-          : t("match.equipmentUnknown", { equipment: equipmentLabel });
-
-  return [
-    {
-      label: t("match.time"),
-      status: matchFactors.time,
-      detail: t("match.timeDetail", {
-        minutes: activity.durationMinutes,
-        available: selectedTime.durationMinutes,
-      }),
-    },
-    {
-      label: t("match.energy"),
-      status: matchFactors.energy,
-      detail: energyDetail,
-    },
-    {
-      label: t("match.location"),
-      status: matchFactors.location,
-      detail: locationDetail,
-    },
-    {
-      label: t("match.equipment"),
-      status: matchFactors.equipment,
-      detail: equipmentDetail,
-    },
-  ].map((factor) => {
-    const status = ["match", "mismatch", "unknown"].includes(factor.status)
-      ? factor.status
-      : "unknown";
-    return { ...factor, statusLabel: t(`match.${status}`) };
-  });
-}
-
-function renderActivityCard(activity, recommendation, selectedTime) {
-  const selected = activity.id === state.selectedActivityId;
-  const recommended = recommendation?.activity.id === activity.id;
-  const matchExplanations = recommended
-    ? getMatchExplanations(recommendation, selectedTime)
-    : [];
-  const ariaLabel = [
-    t(activity.name),
-    t("activity.minutes", { minutes: activity.durationMinutes }),
-    t(activity.environment),
-    t(activity.description),
-    recommended
-      ? t("activity.suggestedLabel", {
-          details: matchExplanations
-            .map(({ label, statusLabel, detail }) => `${label}: ${statusLabel}. ${detail}`)
-            .join(" "),
-        })
-      : activity.equipmentReason ? t(activity.equipmentReason) : "",
-  ].filter(Boolean).join(", ");
-
-  return `
-    <li>
-      <button
-        class="activity-option-card"
-        type="button"
-        data-action="select-activity"
-        data-activity-id="${activity.id}"
-        aria-pressed="${selected}"
-        aria-label="${escapeHtml(ariaLabel)}"
-      >
-        <img
-          class="activity-option-card__icon${recommended ? " activity-option-card__icon--recommended" : ""}"
-          src="${activity.icon}"
-          alt=""
-        >
-        <span class="activity-option-card__content">
-          <span class="activity-option-card__title">${t(activity.name)}</span>
-          <span class="activity-option-card__description">${t("activity.shortDetails", { minutes: activity.durationMinutes, environment: t(activity.environment) })}</span>
-          <span class="activity-option-card__personality">${t(activity.description)}</span>
-          ${
-            recommended
-              ? `
-                <span class="activity-option-card__recommendation">${t("activity.suggested")}</span>
-                <span class="activity-option-card__why">
-                  <span class="activity-option-card__why-title">${t("activity.why")}</span>
-                  <span class="activity-match-factors">
-                    ${matchExplanations
-                      .map(
-                        ({ label, status, statusLabel, detail }) => `
-                          <span class="activity-match-factor" data-status="${status}">
-                            <span class="activity-match-factor__label">${label}</span>
-                            <span class="activity-match-factor__status">${statusLabel}</span>
-                            <span class="activity-match-factor__detail">${detail}</span>
-                          </span>
-                        `,
-                      )
-                      .join("")}
-                  </span>
-                </span>
-              `
-              : ""
-          }
-        </span>
-        <span class="selection-indicator${selected ? " is-selected" : ""}" aria-hidden="true">
-          <img src="../assets/selection-activity.svg" alt="">
-        </span>
-      </button>
-    </li>
-  `;
-}
-
-function renderActivityScreen() {
-  const selectedTime = getTimeSlot(state.selectedTimeId);
-  if (!selectedTime) {
-    state.screen = "times";
-    renderTimeScreen();
-    return;
-  }
-
-  const recommendations = domain.getRecommendations(selectedTime, {
-    energy: state.energyLevel,
-    location: state.userPreferences.location,
-    equipment: state.userPreferences.equipment,
-  });
-  const recommendationRanks = new Map(
-    recommendations.map(({ activity }, index) => [activity.id, index]),
-  );
-  const recommendation = recommendations[0] ?? null;
-  const hasSelection = getActivity(state.selectedActivityId) !== null;
-
-  appRoot.innerHTML = `
-    ${renderHeader()}
-    <section class="activity-screen" aria-labelledby="activity-heading" data-node-id="139:156">
-      <h2 class="screen-title-pill" id="activity-heading" tabindex="-1">${t("activity.title")}</h2>
-      <p class="activity-screen__hint">${t("activity.hint", { minutes: selectedTime.durationMinutes })}</p>
-      ${renderStorageWarning()}
-      ${renderContextCapture()}
-      <div class="activity-groups">
-        ${activityGroups
-          .map(
-            (group) => `
-              <section class="activity-group" aria-labelledby="group-${group.activities[0].id}">
-                <h3 id="group-${group.activities[0].id}">${t(group.name)}</h3>
-                <ul class="activity-option-list">
-                  ${group.activities
-                    .map((activity, originalIndex) => ({
-                      activity,
-                      rank: recommendationRanks.get(activity.id),
-                      originalIndex,
-                    }))
-                    .sort((left, right) => {
-                      if (left.rank === undefined) {
-                        return right.rank === undefined
-                          ? left.originalIndex - right.originalIndex
-                          : 1;
-                      }
-                      if (right.rank === undefined) {
-                        return -1;
-                      }
-                      return left.rank - right.rank;
-                    })
-                    .map(({ activity }) =>
-                      renderActivityCard(activity, recommendation, selectedTime),
-                    )
-                    .join("")}
-                </ul>
-              </section>
-            `,
-          )
-          .join("")}
-      </div>
-      <button class="primary-action" type="button" data-action="confirm-activity" ${hasSelection ? "" : "disabled"}>
-        ${t("action.continue")}
-      </button>
-    </section>
-  `;
-  appRoot.dataset.screen = "activities";
-}
-
-function renderConfirmationScreen() {
-  const timeSlot = getTimeSlot(state.selectedTimeId);
-  const activity = getActivity(state.selectedActivityId);
-  if (!timeSlot || !activity) {
-    state.screen = "activities";
-    renderActivityScreen();
-    return;
-  }
-
-  appRoot.innerHTML = `
-    ${renderHeader()}
-    <section class="confirmation-screen" aria-labelledby="confirmation-heading" data-node-id="164:165">
-      <h2 class="confirmation-screen__heading" id="confirmation-heading" tabindex="-1">${t("review.title")}</h2>
-      ${renderStorageWarning()}
-      <article class="confirmed-activity">
-        <img class="confirmed-activity__icon" src="../assets/activity-confirmed.svg" alt="">
-        <div class="confirmed-activity__content">
-          <p class="confirmed-activity__title">${t(activity.name)}</p>
-          <p class="confirmed-activity__time">${formatWeekday(timeSlot.date, { weekday: "long", day: "numeric", month: "short" })} ${formatTime(timeSlot.time)}</p>
-          <p class="confirmed-activity__details">${formatActivityDetails(activity)}</p>
-        </div>
-      </article>
-      <p class="confirmation-screen__note">${t("review.note")}</p>
-      <button class="primary-action" type="button" data-action="confirm-booking">${t("review.save")}</button>
-    </section>
-  `;
-  appRoot.dataset.screen = "confirmation";
-}
-
 function render() {
+  const active = document.activeElement;
+  const planField = active?.dataset?.planField;
+  const selectionStart = active?.selectionStart;
+  const selectionEnd = active?.selectionEnd;
   document.documentElement.lang = state.locale;
   document.title = t("app.title");
   document.querySelector('meta[name="description"]').setAttribute("content", t("app.description"));
-  if (state.selectedTimeId && (!getTimeSlot(state.selectedTimeId) || state.scheduledActivities.some((item) => item.slotId === state.selectedTimeId))) {
-    invalidateSelectedTime();
-  }
   switch (state.screen) {
-    case "home":
-      renderHomeScreen();
-      break;
-    case "pile":
-      renderPileScreen();
-      break;
-    case "write":
-      renderWriteScreen();
-      break;
-    case "paths":
-      renderPathsScreen();
-      break;
-    case "fire":
-      renderFireScreen();
-      break;
-    case "planner":
-      renderPlannerScreen();
-      break;
-    case "times":
-      renderTimeScreen();
-      break;
-    case "activities":
-      renderActivityScreen();
-      break;
-    case "confirmation":
-      renderConfirmationScreen();
-      break;
-    default:
-      throw new Error(`Unknown screen: ${state.screen}`);
+    case "home": renderHomeScreen(); break;
+    case "pile": renderPileScreen(); break;
+    case "write": renderWriteScreen(); break;
+    case "paths": renderPathsScreen(); break;
+    case "fire": renderFireScreen(); break;
+    case "planner": renderPlannerScreen(); break;
+    default: throw new Error(`Unknown screen: ${state.screen}`);
   }
   renderedTimeContext = getTimeContext();
   window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);
+  if (state.screen === "planner" && ["title", "date", "time", "notes"].includes(planField)) {
+    const replacement = document.getElementById(active.id);
+    if (replacement instanceof HTMLElement) {
+      replacement.focus();
+      if (typeof selectionStart === "number" && typeof selectionEnd === "number") {
+        replacement.setSelectionRange(selectionStart, selectionEnd);
+      }
+    }
+  }
 }
 
 appRoot.addEventListener("change", async (event) => {
-  const control = event.target;
   if (state.saving) return;
-  if (control instanceof HTMLInputElement && control.id === "writing-backup-file") {
-    await readWritingBackup(control.files?.[0]);
-    return;
-  }
-  if (control instanceof HTMLSelectElement && control.id === "interface-language") {
+  const control = event.target;
+  if (control instanceof HTMLInputElement && control.id === "backup-file") {
+    await readBackup(control.files?.[0]);
+  } else if (control instanceof HTMLSelectElement && control.id === "interface-language") {
     changeLocale(control.value);
-    return;
   }
-  if (
-    state.screen !== "activities" ||
-    (!(control instanceof HTMLInputElement) &&
-      !(control instanceof HTMLSelectElement)) ||
-    !control.dataset.contextField
-  ) {
-    return;
-  }
-
-  if (!control.id) {
-    throw new Error("Context controls must have an id to preserve keyboard focus.");
-  }
-
-  const preferencesPanel = appRoot.querySelector(".activity-context__preferences");
-  state.preferencesPanelOpen =
-    preferencesPanel instanceof HTMLDetailsElement && preferencesPanel.open;
-
-  if (control.dataset.contextField === "energy") {
-    const energy = control.value;
-    if (!Object.prototype.hasOwnProperty.call(domain.energyLabels, energy)) {
-      return;
-    }
-
-    state.energyLevel = energy;
-    statusRegion.textContent = t("notice.energy", { energy: t(domain.energyLabels[energy]) });
-    renderActivityScreen();
-    focusTarget(`#${control.id}`);
-    return;
-  }
-
-  const previousPreferences = state.userPreferences;
-  const updatedPreferences = { ...previousPreferences };
-
-  if (control.dataset.contextField === "location") {
-    const location = control.value || null;
-    if (
-      location !== null &&
-      !Object.prototype.hasOwnProperty.call(domain.locationLabels, location)
-    ) {
-      return;
-    }
-    updatedPreferences.location = location;
-  } else if (control.dataset.contextField === "equipment") {
-    const noEquipmentControl = appRoot.querySelector("#context-equipment-none");
-    if (!(noEquipmentControl instanceof HTMLInputElement)) {
-      throw new Error("The no-equipment preference control is missing.");
-    }
-
-    if (control.value === "none" && control.checked) {
-      appRoot
-        .querySelectorAll('input[data-context-field="equipment"]:not(#context-equipment-none)')
-        .forEach((input) => {
-          if (input instanceof HTMLInputElement) {
-            input.checked = false;
-          }
-        });
-    } else if (control.value !== "none" && control.checked) {
-      noEquipmentControl.checked = false;
-    }
-
-    const selectedEquipment = [
-      ...appRoot.querySelectorAll('input[data-context-field="equipment"]:checked'),
-    ]
-      .filter((input) => input instanceof HTMLInputElement && input.value !== "none")
-      .map((input) => input.value);
-
-    updatedPreferences.equipment = noEquipmentControl.checked
-      ? []
-      : selectedEquipment.length > 0
-        ? selectedEquipment
-        : null;
-  } else {
-    return;
-  }
-
-  state.userPreferences = updatedPreferences;
-  if (!saveUserPreferences(updatedPreferences)) {
-    state.userPreferences = previousPreferences;
-    statusRegion.textContent = t("notice.preferencesFailed");
-  } else {
-    statusRegion.textContent = t("notice.preferencesSaved");
-  }
-
-  renderActivityScreen();
-  focusTarget(`#${control.id}`);
 });
 
 appRoot.addEventListener("click", async (event) => {
-  if (state.saving || !(event.target instanceof Element)) {
-    return;
-  }
-
+  if (state.saving || !(event.target instanceof Element)) return;
   const actionButton = event.target.closest("[data-action]");
-  if (!(actionButton instanceof HTMLButtonElement) || actionButton.disabled) {
-    return;
-  }
-
+  if (!(actionButton instanceof HTMLButtonElement) || actionButton.disabled) return;
   switch (actionButton.dataset.action) {
     case "navigate":
       statusRegion.textContent = "";
       if (mainScreens.includes(actionButton.dataset.screen)) navigate(actionButton.dataset.screen);
-      break;
-    case "back":
-      statusRegion.textContent = "";
-      if (["planner", "times", "activities"].includes(actionButton.dataset.screen)) navigate(actionButton.dataset.screen);
       break;
     case "next-landing":
       state.landingIndex = (state.landingIndex + 1) % landings.length;
@@ -1670,8 +1266,7 @@ appRoot.addEventListener("click", async (event) => {
     case "keep-landing": {
       const landing = landings[state.landingIndex];
       const kept = await saveStones((items) => items.some((stone) => stone.sourceId === landing.id) ? items : [{
-        id: crypto.randomUUID(), kind: "saved", sourceId: landing.id,
-        text: landing.text, createdAt: new Date().toISOString(),
+        id: crypto.randomUUID(), kind: "saved", sourceId: landing.id, text: landing.text, createdAt: new Date().toISOString(),
       }, ...items]);
       render();
       statusRegion.textContent = t(kept ? "notice.kept" : state.stonesWarning);
@@ -1695,7 +1290,9 @@ appRoot.addEventListener("click", async (event) => {
       const id = state.removingStoneId;
       state.removingStoneId = null;
       render();
-      [...appRoot.querySelectorAll('[data-action="remove-stone"]')].find((button) => button.dataset.stoneId === id).focus();
+      const button = [...appRoot.querySelectorAll('[data-action="remove-stone"]')].find((element) => element.dataset.stoneId === id);
+      if (button) button.focus();
+      else focusTarget("#pile-heading");
       break;
     }
     case "confirm-removal": {
@@ -1723,199 +1320,192 @@ appRoot.addEventListener("click", async (event) => {
       statusRegion.textContent = t("notice.exported");
       break;
     }
-    case "export-writing": {
+    case "export-backup": {
       let backup;
-      state.writingBackupWarning = null;
-      state.writingBackupNotice = null;
+      state.backupWarning = null;
+      state.backupNotice = null;
       try {
-        backup = createWritingBackup();
+        backup = createBackup();
       } catch {
-        state.writingBackupWarning = "backup.unreadable";
+        state.backupWarning = "backup.unreadable";
         render();
-        statusRegion.textContent = t(state.writingBackupWarning);
-        focusTarget('[data-action="export-writing"]');
+        statusRegion.textContent = t(state.backupWarning);
+        focusTarget('[data-action="export-backup"]');
         break;
       }
       const url = URL.createObjectURL(new Blob([`${JSON.stringify(backup, null, 2)}\n`], { type: "application/json;charset=utf-8" }));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `acta-diurna-writing-${domain.localDateKey(new Date())}.json`;
+      link.download = `acta-diurna-${domain.localDateKey(new Date())}.json`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      state.writingBackupNotice = { key: "backup.downloaded" };
+      state.backupNotice = { key: "backup.downloaded" };
       render();
       statusRegion.textContent = t("backup.downloaded");
-      focusTarget('[data-action="export-writing"]');
+      focusTarget('[data-action="export-backup"]');
       break;
     }
-    case "restore-writing-stones":
-      await restoreWritingStones();
-      break;
-    case "restore-writing-draft":
-      await restoreWritingCheckpoint();
-      break;
-    case "cancel-writing-import":
-      state.writingImport = null;
-      state.writingBackupWarning = null;
-      state.writingBackupNotice = null;
+    case "restore-stones": await restoreWritingStones(); break;
+    case "restore-checkpoint": await restoreWritingCheckpoint(); break;
+    case "restore-plans": await restorePlans(); break;
+    case "restore-activities": await restoreSavedActivities(); break;
+    case "cancel-backup-import":
+      state.backupImport = null;
+      state.backupWarning = null;
+      state.backupNotice = null;
       render();
-      focusTarget("#writing-backup-file");
+      focusTarget("#backup-file");
       break;
-    case "show-times":
-      resetBookingContext();
-      state.selectedTimeId = null;
-      state.selectedActivityId = null;
-      statusRegion.textContent = t(getAvailableTimeSlots().length > 0 ? "times.hint" : "times.full");
-      navigate("times");
-      break;
-    case "select-time": {
-      const slot = getTimeSlot(actionButton.dataset.timeId);
-      if (!slot || !getAvailableTimeSlots().some((available) => available.id === slot.id)) {
-        return;
+    case "keep-activity": {
+      if (!activitiesReadable) break;
+      const candidate = { id: crypto.randomUUID(), title: state.planDraft.title, notes: state.planDraft.notes };
+      if (!isValidSavedActivity(candidate)) {
+        state.savedActivitiesWarning = "warning.activityInvalid";
+        render();
+        focusTarget("#plan-title");
+        break;
       }
-      if (state.selectedTimeId !== slot.id) {
-        state.selectedActivityId = null;
-        resetBookingContext();
-      }
-      state.selectedTimeId = slot.id;
-      statusRegion.textContent = t("notice.timeSelected", { date: formatWeekday(slot.date, { weekday: "long", day: "numeric", month: "short" }), time: formatTime(slot.time) });
-      render();
-      focusTarget('.time-slot-card[aria-pressed="true"]');
-      break;
-    }
-    case "confirm-time":
-      refreshStoredState();
-      if (!getTimeSlot(state.selectedTimeId) || state.scheduledActivities.some((item) => item.slotId === state.selectedTimeId)) {
-        invalidateSelectedTime();
-        navigate("times");
-        return;
-      }
-      statusRegion.textContent = t("notice.chooseActivity");
-      navigate("activities");
-      break;
-    case "select-activity": {
-      const activity = getActivity(actionButton.dataset.activityId);
-      if (!activity) {
-        return;
-      }
-      state.selectedActivityId = activity.id;
-      statusRegion.textContent = t("notice.activitySelected", { activity: t(activity.name) });
-      render();
-      focusTarget('.activity-option-card[aria-pressed="true"]');
-      break;
-    }
-    case "confirm-activity":
-      if (!getActivity(state.selectedActivityId)) {
-        return;
-      }
-      statusRegion.textContent = t("notice.review");
-      navigate("confirmation");
-      break;
-    case "confirm-booking": {
-      const slot = getTimeSlot(state.selectedTimeId);
-      const activity = getActivity(state.selectedActivityId);
-      if (!slot || !activity) {
-        invalidateSelectedTime();
-        navigate("times");
-        return;
-      }
-
-      let unavailable = false;
-      const saved = await saveScheduledActivities((items) => {
-        if (new Date(`${slot.date}T${slot.time}:00`) <= new Date() || items.some((item) => item.slotId === slot.id)) {
-          state.scheduledActivities = items;
-          unavailable = true;
-          throw new Error("slot-unavailable");
+      let duplicate = false;
+      const kept = await saveSavedActivities((current) => {
+        if (current.some((activity) => activity.title === candidate.title && activity.notes === candidate.notes)) {
+          duplicate = true;
+          return current;
         }
-        return [...items, { slotId: slot.id, date: slot.date, time: slot.time, activityId: activity.id }];
+        return [...current, candidate];
       });
-      if (!saved) {
-        if (unavailable) {
-          invalidateSelectedTime();
-          navigate("times");
-        } else {
-          render();
-          focusTarget('[data-action="confirm-booking"]');
-        }
-        return;
+      if (kept) {
+        state.pendingUseActivity = null;
+        state.removingActivity = null;
       }
-
-      state.selectedTimeId = null;
-      state.selectedActivityId = null;
-      resetBookingContext();
-      statusRegion.textContent = t("notice.booked", { activity: t(activity.name), date: formatWeekday(slot.date, { weekday: "long", day: "numeric", month: "short" }), time: formatTime(slot.time) });
-      navigate("planner");
+      render();
+      statusRegion.textContent = kept ? t(duplicate ? "notice.activityAlreadyKept" : "notice.activityKept", { title: candidate.title })
+        : t(state.savedActivitiesWarning);
+      focusTarget("#plan-title");
       break;
     }
-    case "remove-booking": {
-      const booking = state.scheduledActivities.find((item) => item.slotId === actionButton.dataset.bookingId);
-      if (!booking) break;
-      state.removingBooking = { ...booking };
+    case "use-activity": {
+      if (!activitiesReadable) break;
+      const expected = state.savedActivities.find((activity) => activity.id === actionButton.dataset.activityId);
+      if (!expected) break;
+      state.removingActivity = null;
+      statusRegion.textContent = "";
+      const activity = readExpectedActivity(expected);
+      if (!activity) {
+        render();
+        focusTarget("#activities-heading");
+        break;
+      }
+      const draft = state.planDraft;
+      if ((draft.title.length || draft.notes.length) && (draft.title !== activity.title || draft.notes !== activity.notes)) {
+        state.pendingUseActivity = { ...activity };
+        render();
+        focusTarget('[data-action="cancel-use-activity"]');
+      } else applySavedActivity(activity);
+      break;
+    }
+    case "cancel-use-activity": {
+      const id = state.pendingUseActivity?.id;
+      state.pendingUseActivity = null;
+      render();
+      const button = [...appRoot.querySelectorAll('[data-action="use-activity"]')].find((element) => element.dataset.activityId === id);
+      if (button) button.focus();
+      else focusTarget("#activities-heading");
+      break;
+    }
+    case "confirm-use-activity": {
+      const expected = state.pendingUseActivity;
+      if (!expected) break;
+      const activity = readExpectedActivity(expected);
+      if (activity) applySavedActivity(activity);
+      else {
+        render();
+        focusTarget("#activities-heading");
+      }
+      break;
+    }
+    case "remove-activity": {
+      if (!activitiesReadable) break;
+      const activity = state.savedActivities.find((item) => item.id === actionButton.dataset.activityId);
+      if (!activity) break;
+      state.pendingUseActivity = null;
+      state.removingActivity = { ...activity };
       statusRegion.textContent = "";
       render();
-      focusTarget('[data-action="cancel-booking-removal"]');
+      focusTarget('[data-action="cancel-activity-removal"]');
       break;
     }
-    case "cancel-booking-removal": {
-      const slotId = state.removingBooking?.slotId;
-      state.removingBooking = null;
+    case "cancel-activity-removal": {
+      const id = state.removingActivity?.id;
+      state.removingActivity = null;
       render();
-      const button = [...appRoot.querySelectorAll('[data-action="remove-booking"]')].find((element) => element.dataset.bookingId === slotId);
+      const button = [...appRoot.querySelectorAll('[data-action="remove-activity"]')].find((element) => element.dataset.activityId === id);
       if (button) button.focus();
-      else focusTarget("#bookings-heading");
+      else focusTarget("#activities-heading");
       break;
     }
-    case "confirm-booking-removal": {
-      const expected = state.removingBooking;
+    case "confirm-activity-removal": {
+      const expected = state.removingActivity;
       if (!expected) break;
       let missing = false;
       let changed = false;
-      const saved = await saveScheduledActivities((items) => {
-        const current = items.find((booking) => booking.slotId === expected.slotId);
-        if (!current) {
-          missing = true;
-          return items;
-        }
-        if (!sameBooking(current, expected)) {
-          state.scheduledActivities = items;
+      const removed = await saveSavedActivities((current) => {
+        const activity = current.find((item) => item.id === expected.id);
+        if (!activity) { missing = true; return current; }
+        if (!sameSavedActivity(activity, expected)) {
+          state.savedActivities = current;
           changed = true;
-          throw new Error("booking-changed");
+          throw new Error("activity-changed");
         }
-        return items.filter((booking) => booking.slotId !== expected.slotId);
+        return current.filter((item) => item.id !== expected.id);
       });
-      if (saved) {
-        state.removingBooking = null;
-        statusRegion.textContent = t(missing ? "notice.bookingAlreadyRemoved" : "notice.bookingRemoved");
-      } else if (changed) {
-        state.removingBooking = null;
-      }
+      if (removed || changed) state.removingActivity = null;
       render();
-      focusTarget(saved || changed ? "#bookings-heading" : '[data-action="cancel-booking-removal"]');
+      statusRegion.textContent = removed ? t(missing ? "notice.activityAlreadyRemoved" : "notice.activityRemoved")
+        : t(state.savedActivitiesWarning);
+      focusTarget(removed || changed ? "#activities-heading" : '[data-action="cancel-activity-removal"]');
       break;
     }
-    case "reset-plan": {
-      const confirmedPlan = JSON.stringify(state.scheduledActivities);
-      if (!window.confirm(t("times.resetPrompt"))) {
-        break;
-      }
-      if (!await saveScheduledActivities((items) => {
-        if (JSON.stringify(items) !== confirmedPlan) {
-          state.scheduledActivities = items;
+    case "retry-plan-migration": await migrateLegacyPlans(); break;
+    case "remove-plan": {
+      if (!plansReadable || legacyMigrationPending || state.plansMigrating) break;
+      const plan = state.plans.find((item) => item.id === actionButton.dataset.planId);
+      if (!plan) break;
+      state.removingPlan = { ...plan };
+      statusRegion.textContent = "";
+      render();
+      focusTarget('[data-action="cancel-plan-removal"]');
+      break;
+    }
+    case "cancel-plan-removal": {
+      const id = state.removingPlan?.id;
+      state.removingPlan = null;
+      render();
+      const button = [...appRoot.querySelectorAll('[data-action="remove-plan"]')].find((element) => element.dataset.planId === id);
+      if (button) button.focus();
+      else focusTarget("#plans-heading");
+      break;
+    }
+    case "confirm-plan-removal": {
+      const expected = state.removingPlan;
+      if (!expected) break;
+      let missing = false;
+      let changed = false;
+      const saved = await savePlans((items) => {
+        const current = items.find((plan) => plan.id === expected.id);
+        if (!current) { missing = true; return items; }
+        if (!samePlan(current, expected)) {
+          state.plans = items;
+          changed = true;
           throw new Error("plan-changed");
         }
-        return [];
-      })) {
-        render();
-        focusTarget("#time-heading");
-        break;
-      }
-      state.selectedTimeId = null;
-      state.selectedActivityId = null;
-      resetBookingContext();
-      state.screen = "times";
-      statusRegion.textContent = t("notice.reset");
+        return items.filter((plan) => plan.id !== expected.id);
+      });
+      if (saved) {
+        state.removingPlan = null;
+        statusRegion.textContent = t(missing ? "notice.planAlreadyRemoved" : "notice.planRemoved");
+      } else if (changed) state.removingPlan = null;
       render();
-      focusTarget("#time-heading");
+      focusTarget(saved || changed ? "#plans-heading" : '[data-action="cancel-plan-removal"]');
       break;
     }
     case "clear-fire":
@@ -1923,13 +1513,12 @@ appRoot.addEventListener("click", async (event) => {
       render();
       focusTarget('[data-action="cancel-fire-clear"]');
       break;
-    case "cancel-fire-clear": {
+    case "cancel-fire-clear":
       state.clearingFire = false;
       render();
       focusTarget('[data-action="clear-fire"]');
       break;
-    }
-    case "confirm-fire-clear": {
+    case "confirm-fire-clear":
       if (await clearFireLogs()) {
         state.clearingFire = false;
         statusRegion.textContent = t("notice.fireCleared");
@@ -1937,20 +1526,30 @@ appRoot.addEventListener("click", async (event) => {
       render();
       focusTarget(state.clearingFire ? '[data-action="cancel-fire-clear"]' : "#fire-heading");
       break;
-    }
-    default:
-      throw new Error(`Unknown action: ${actionButton.dataset.action}`);
+    default: throw new Error(`Unknown action: ${actionButton.dataset.action}`);
   }
 });
 
 appRoot.addEventListener("input", (event) => {
-  if (event.target instanceof HTMLTextAreaElement && event.target.id === "fire-log-text") {
-    state.fireDraft = event.target.value;
+  const control = event.target;
+  if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) &&
+    ["title", "date", "time", "notes"].includes(control.dataset.planField)) {
+    state.planDraft[control.dataset.planField] = control.value;
+    appRoot.querySelector('#plan-form button[type="submit"]').disabled =
+      !state.planDraft.title.trim() || !state.planDraft.date || !plansReadable || legacyMigrationPending || state.plansMigrating;
+    const keep = appRoot.querySelector('[data-action="keep-activity"]');
+    const kept = isActivityKept();
+    keep.disabled = !state.planDraft.title.trim() || !activitiesReadable || kept;
+    keep.textContent = t(kept ? "activity.kept" : "activity.keep");
+    return;
+  }
+  if (control instanceof HTMLTextAreaElement && control.id === "fire-log-text") {
+    state.fireDraft = control.value;
     appRoot.querySelector('#fire-log-form button[type="submit"]').disabled = !state.fireDraft.trim() || !fireReadable;
     return;
   }
-  if (event.target instanceof HTMLTextAreaElement && event.target.id === "stone-text") {
-    state.draft = event.target.value;
+  if (control instanceof HTMLTextAreaElement && control.id === "stone-text") {
+    state.draft = control.value;
     appRoot.querySelector('#stone-form button[type="submit"]').disabled = !state.draft.trim() || !stonesReadable;
     const checkpoint = appRoot.querySelector('[data-action="keep-draft"]');
     const kept = state.draft.trim() && !hasUncheckpointedDraft();
@@ -1960,38 +1559,50 @@ appRoot.addEventListener("input", (event) => {
 });
 
 appRoot.addEventListener("submit", async (event) => {
-  if (!(event.target instanceof HTMLFormElement) || event.target.id !== "stone-form") return;
+  if (!(event.target instanceof HTMLFormElement)) return;
+  const form = event.target;
+  if (!["plan-form", "stone-form", "fire-log-form"].includes(form.id)) return;
   event.preventDefault();
-  const text = String(new FormData(event.target).get("text") ?? "");
-  if (state.saving || !text.trim() || text.length > 4000 || !stonesReadable) return;
-  state.draft = text;
-  const checkpoint = state.draftCheckpoint;
-  if (await saveStones((items) => [{
-    id: crypto.randomUUID(), kind: "own", sourceId: null,
-    text, createdAt: new Date().toISOString(),
-  }, ...items])) {
-    await clearDraftCheckpoint(checkpoint);
-    state.draft = "";
-    navigate("pile");
-    statusRegion.textContent = t("notice.written");
-  } else {
+  if (state.saving) return;
+  const data = new FormData(form);
+  if (form.id === "plan-form") {
+    state.planDraft = Object.fromEntries(["title", "date", "time", "notes"].map((field) => [field, String(data.get(field) ?? "")]));
+    if (!plansReadable || legacyMigrationPending || state.plansMigrating) return;
+    const plan = { id: crypto.randomUUID(), ...state.planDraft, time: state.planDraft.time || null };
+    if (!isValidPlan(plan)) {
+      state.storageWarning = "warning.planInvalid";
+      render();
+      focusTarget("#plan-title");
+      return;
+    }
+    if (await savePlans((items) => [...items, plan])) {
+      blankPlanDate = domain.localDateKey(new Date());
+      state.planDraft = { title: "", date: blankPlanDate, time: "", notes: "" };
+      state.pendingUseActivity = null;
+      statusRegion.textContent = t("notice.planSaved", { title: plan.title });
+    } else statusRegion.textContent = t(state.storageWarning);
     render();
-    focusTarget("#stone-text");
+    focusTarget("#plan-title");
+    return;
   }
-});
-
-window.addEventListener("beforeunload", (event) => {
-  if (state.saving || hasUncheckpointedDraft()) {
-    event.preventDefault();
-    event.returnValue = "";
+  const text = String(data.get("text") ?? "");
+  if (!text.trim() || text.length > 4000) return;
+  if (form.id === "stone-form") {
+    if (!stonesReadable) return;
+    state.draft = text;
+    const checkpoint = state.draftCheckpoint;
+    if (await saveStones((items) => [{ id: crypto.randomUUID(), kind: "own", sourceId: null, text, createdAt: new Date().toISOString() }, ...items])) {
+      await clearDraftCheckpoint(checkpoint);
+      state.draft = "";
+      navigate("pile");
+      statusRegion.textContent = t("notice.written");
+    } else {
+      render();
+      focusTarget("#stone-text");
+    }
+    return;
   }
-});
-
-appRoot.addEventListener("submit", async (event) => {
-  if (!(event.target instanceof HTMLFormElement) || event.target.id !== "fire-log-form") return;
-  event.preventDefault();
-  const text = String(new FormData(event.target).get("text") ?? "");
-  if (state.saving || !text.trim() || text.length > 4000 || !fireReadable) return;
+  if (!fireReadable) return;
   state.fireDraft = text;
   if (await saveFireLog(text)) {
     state.fireDraft = "";
@@ -2004,12 +1615,21 @@ appRoot.addEventListener("submit", async (event) => {
   }
 });
 
+window.addEventListener("beforeunload", (event) => {
+  if (state.saving || hasUncheckpointedDraft() || hasUnsavedPlan()) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
 function readRoute() {
   const screen = window.location.hash.slice(1);
-  state.screen = [...mainScreens, ...planningScreens].includes(screen) ? screen : "home";
-  if (state.screen !== "planner") state.removingBooking = null;
-  if (["activities", "confirmation"].includes(state.screen) && !getTimeSlot(state.selectedTimeId)) state.screen = "planner";
-  if (state.screen === "confirmation" && !getActivity(state.selectedActivityId)) state.screen = "activities";
+  state.screen = mainScreens.includes(screen) ? screen : "home";
+  if (state.screen !== "planner") {
+    state.removingPlan = null;
+    state.removingActivity = null;
+    state.pendingUseActivity = null;
+  }
   window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);
 }
 
@@ -2019,9 +1639,9 @@ window.addEventListener("popstate", () => {
   render();
   focusTarget("section h2");
 });
-
 window.addEventListener("storage", (event) => {
-  if (event.storageArea === window.localStorage && [null, STORAGE_KEY, STONES_STORAGE_KEY, FIRE_STORAGE_KEY].includes(event.key)) refreshVisibleState();
+  if (event.storageArea === window.localStorage &&
+    [null, PLANS_STORAGE_KEY, ACTIVITIES_STORAGE_KEY, LEGACY_PLANS_STORAGE_KEY, STONES_STORAGE_KEY, FIRE_STORAGE_KEY].includes(event.key)) refreshVisibleState();
 });
 window.addEventListener("focus", refreshVisibleState);
 window.addEventListener("pageshow", refreshVisibleState);
@@ -2031,3 +1651,4 @@ window.setInterval(refreshVisibleState, 30000);
 readRoute();
 render();
 pruneCooledFireLogs();
+if (legacyMigrationPending) migrateLegacyPlans();
