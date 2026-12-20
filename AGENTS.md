@@ -19,6 +19,15 @@ describe how things are here; they are not orders.
   `http://localhost:8000/src/`.
 - Interface strings live in `src/scripts/locale.js`. The English and Swedish
   catalogues have the same keys, and a test checks that they match.
+- A browser smoke pass across the four surfaces is kept in
+  `docs/browser-smoke-checks.md`. Run it against a local server on a fresh port,
+  or a private browser profile, so one walk's `localStorage` does not leak into
+  the next; never run these checks against the published site.
+- A Playwright connector can drive those checks in a real browser. On this
+  machine it launches the installed system browser, not a separately bundled
+  Chromium, so the first run needs no extra download. If its tools are missing
+  from a session, that is the connector not being attached to this one, not a
+  broken install: a new session attaches it again.
 
 ## Publishing
 
@@ -36,10 +45,24 @@ describe how things are here; they are not orders.
   day.
 - `docs/reader-routes.md` records why the routes between the four surfaces are
   shaped the way they are.
+- A front-door document (the README) is different from a dated log: its job is
+  "what is this now". When it goes stale, retire the whole file with dignity
+  rather than layering dated updates on top — move it into a dated archive, add a
+  "superseded by" header, and re-base a clean current one that cross-links back.
+  Dated logs (`exploration-`, `state-`) still grow in place instead.
+  Example command: `git mv README.md "docs/Readme Iterations/README-YYYY-MM-DD.md"`
 
 ## Names and commits
 
-- Public content names Sloth, Bird and Qoder. Real names and email addresses
-  stay out of file contents and commit messages; the sites' own addresses are
-  the exception.
-- Commits made together end with "Built together by Sloth and Qoder."
+- Real names, email addresses and other sensitive information stay out of file
+  contents, commit messages and published content. Chosen public handles are
+  attribution, not exposure — a handle marks who is speaking, not a secret kept.
+  Checkable rule: if names or addresses appear which are not covered by existing
+  agreements, treat them as sensitive, then ask to clarify. If uncertainty arises
+  regarding the information being handled, treat it as sensitive until
+  clarification has been requested and has arrived.
+- When collaborating, include all contributors in the commit message in any order:
+  "By (contributor X) and (contributor Y)", extending beyond two in the same
+  manner. Shortened from e.g. "Built together by Sloth and Qoder" — an intentional
+  change: same meaning, less writing, and the brevity is an outcome. Previous
+  commits remain the same.
