@@ -137,7 +137,8 @@ server, never the published site.
 - `tools/` — local-only build helpers (not published)
 - `tests/` — the Node reliability suite
 - `docs/` — product and design decisions, dated snapshots and retired documents
-- `Older Builds/` — runnable preserved snapshots, each with its own notes
+- `Older Builds/` — runnable preserved snapshots, each with its own notes, plus
+  `Older Docs/` for guides the current app retired
 
 ## Where the reasoning lives
 
@@ -155,6 +156,10 @@ server, never the published site.
   [README-2026-12-20.md](<docs/Readme Iterations/README-2026-12-20.md>). This README
   supersedes it; the archive is kept as a record of how the reasoning evolved —
   something to see, not something to measure value against.
+- **Superseded guides** from the training planner live in
+  `Older Builds/Older Docs/`, where
+  [that folder's notes](<Older Builds/Older Docs/README.md>) say what each file
+  recorded and which current document replaces it.
 
 Milestone 1 intentionally excludes reminders, real calendar integration, accounts,
 analytics and machine-learning recommendations.
