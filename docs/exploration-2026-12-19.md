@@ -281,3 +281,23 @@ Screenshots were taken at 320, 375 and 1280 CSS pixels.
 
 Screenshots and any temporary backup files were kept outside the repository.
 Nothing was committed, pushed or deployed in this walk.
+
+## Follow-up — 2026-12-20: a quiet state and hosting check
+
+At source `040ec39`, the local reliability run passed 87/87 checks (Node 26;
+the publication workflow uses Node 24). Home and Planning opened on a fresh
+local origin. Planning had 0px horizontal overflow at both 320px and 375px,
+with the five navigation buttons wrapping onto two rows.
+
+The header defect recorded above is now fixed in
+[screens.css](../src/styles/screens.css). The later entry in
+[browser-smoke-checks.md](browser-smoke-checks.md) keeps the correction beside
+the earlier finding.
+
+The latest verified [manual publication](https://github.com/hybertius/Acta-Diurna/actions/runs/50613194430)
+is still at `66f16d6`. The only app-code difference from that build to the
+checked source is the navigation CSS rule. Publishing it remains a separate
+manual action; no deployment was started in this check.
+
+Sloth chose to keep GitHub Pages as sufficient for now. This was a periodic
+check-in, not a request to migrate hosting or add shared storage.
