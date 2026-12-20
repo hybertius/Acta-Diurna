@@ -92,3 +92,27 @@ edge. Re-measured in the system browser:
 
 Before/after screenshots are kept outside the repository, in
 `Acta Diurna Older Iterations/Screenshots/Overflow verification/`.
+
+### 2026-12-20 — reader's round trip
+
+Walked the current app in the system browser on two fresh local origins, using
+disposable words. No real pile, public submission or production data was used.
+
+- **Read without keeping — pass.** Home opened with empty storage. Find another
+  changed the excerpt and kept focus on its button without writing a collection.
+- **Keep and write — pass.** The selected Luna excerpt kept its attribution.
+  Explicitly checkpointed writing survived reload exactly, then saved to the
+  private pile; the matching checkpoint cleared and focus moved to the pile
+  heading. Literal `<em>` text remained text, not formatting.
+- **Backup and return — pass.** The actual Download backup button produced a
+  version 3 file with two stones. Choosing it at the second empty origin wrote
+  nothing until Restore stones was pressed. Both records retained their IDs,
+  kinds, source references, words and saved dates.
+- **Repeat return — pass.** Choosing and restoring the same file again reported
+  0 new stones; the two existing records stayed unchanged, without duplicates.
+- **Return Home — pass.** Closing the preview and going Home retained both records
+  and focused the Home heading.
+
+The downloaded file stayed in the connector's output directory outside the
+repository. This walk checked the reader path and stone portability, not plan
+editing or every backup part. The only browser console error was favicon.ico 404.

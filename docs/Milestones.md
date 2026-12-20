@@ -278,3 +278,67 @@ Facts + Meaning + Presentation
 
 The final sum is assembled in stages rather than treated as one indivisible UI
 decision.
+
+## Current layer — 2026-12-20
+
+The earlier definitions remain a record of the training planner. The active
+planner now has a title, date, optional time and notes, with independent plan
+IDs. These refreshed criteria do not bring back sample-time availability,
+recommendation ranking or the retired booking wizard.
+
+### Agreed order
+
+1. **Reader's round trip:** walk arrival, reading, optional keeping and writing,
+   an explicit draft checkpoint, backup and return. Use fresh local origins and
+   disposable words, not a real pile or a public submission.
+2. **General plan editing:** implement and verify the refreshed 6B/6C below.
+3. **Campfire boundaries:** review visibility, retention and removal before any
+   separate decision about shared storage.
+
+The reader's round trip was checked locally on 2026-12-20; its bounded results
+are in [browser-smoke-checks.md](browser-smoke-checks.md). General plan editing
+is next.
+
+### Milestone 6B — Edit or move one general plan
+
+Status: criteria refreshed; implementation not started.
+
+Let a visitor change one saved plan inside Planning without deleting and
+recreating it.
+
+Acceptance criteria:
+
+- Edit its title, date, optional time and notes while retaining the same plan ID.
+- Keep the stored original unchanged until an explicit save. Cancelling or
+  navigating away does not save the edit.
+- Preserve unfinished new-plan and writing fields rather than replacing them
+  when an existing plan is opened for editing.
+- Validate the edited fields using the current plan rules. Read the target again
+  under its storage lock; a changed or deleted target must not be overwritten or
+  resurrected. Failed saves keep the edited words available for review or retry.
+- Change only that plan. Other plans, saved activity templates, the private pile,
+  draft checkpoints and fire logs remain untouched.
+- Continue allowing separate plans at the same date and time. An absent time
+  stays optional; there is no sample-slot reservation to release.
+
+### Milestone 6C — Reconcile general plan changes
+
+Status: removal is covered; editing and moving still need verification.
+
+Keep the existing views consistent with the saved plans after creation, removal,
+editing, moving or restoration.
+
+Acceptance criteria:
+
+- Recalculate calendar markers, the current-week count, the next upcoming plan,
+  and the upcoming/earlier lists, including moves across week boundaries.
+- Preserve the current presentation: weekly counts stay in Planning; Home may
+  show the upcoming plan. Earlier plans are not completion or failure records.
+- Cross-tab changes and queued saves preserve unrelated records and unfinished
+  fields. Conflicting edits require fresh review, not silent replacement.
+- Version 3 backups retain the edited plan's ID and fields. Matching restores
+  remain idempotent; older same-ID/different-content records remain conflicts.
+- Verify cancellation, invalid fields, failed and stale saves, a deleted target,
+  moves within and between weeks, removing a time, and the final zero-plan state.
+- Check keyboard focus, English/Swedish copy and narrow layouts without adding
+  accounts, reminders, calendar integration or a new storage format.
