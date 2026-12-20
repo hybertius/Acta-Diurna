@@ -27,6 +27,10 @@ credentials.json
 dist/
 build/
 
+# Preserved local packages, kept off the published surfaces
+# Naming - Dist + Date. Example: "Dist 2026-12-16"
+Older Builds/Previous Dists/
+
 # Editor and system files
 .vscode/*
 !.vscode/mcp.json
