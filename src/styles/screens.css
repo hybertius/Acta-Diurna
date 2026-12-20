@@ -253,7 +253,7 @@ h2 {
   .screen-header { padding-top: 22px; }
   .brand { font-size: 25px; }
   .header-controls { width: 100%; justify-items: start; }
-  .top-navigation { width: 100%; gap: 4px; justify-content: space-between; }
+  .top-navigation { width: 100%; flex-wrap: wrap; justify-content: center; gap: 6px 4px; }
   .top-navigation button { padding-inline: 12px; font-size: 14px; }
   .day-introduction { grid-template-columns: 1fr 118px; gap: 12px; padding: 32px 0; align-items: start; }
   .day-introduction h2 { font-size: 40px; letter-spacing: -1.3px; }

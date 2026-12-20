@@ -221,14 +221,63 @@ Sloth subsequently approved committing and pushing the Acta work, with the
 remaining browser checks deferred so we can stop for the evening. Acta's push
 does not deploy its app; publication remains a separate manual action.
 
-- [ ] Verify native Keep activity, Use and Remove actions in a visible browser,
+- [x] Verify native Keep activity, Use and Remove actions in a visible browser,
   including cancelling replacement of unfinished words and preserving date/time.
-- [ ] Download a real version 3 JSON backup, reopen it, and restore activities,
+- [x] Download a real version 3 JSON backup, reopen it, and restore activities,
   plans, stones and checkpoint separately without overwriting existing work.
-- [ ] Walk through keyboard focus, Tab/Enter and in-place confirmations in both
+- [x] Walk through keyboard focus, Tab/Enter and in-place confirmations in both
   English and Swedish.
-- [ ] Check narrow layouts at 320 and 375 pixels, desktop layout and screenshots
+- [x] Check narrow layouts at 320 and 375 pixels, desktop layout and screenshots
   with saved activities, long names and multiline notes.
 
 These are deferred manual checks, not failing automated tests. The 87 current
 checks and the preserved builds' original checks passed.
+
+## Native browser walk — 2026-12-20 evening (Playwright)
+
+The four pinned checks above were run in a real browser through the Playwright
+connector, against a local server on a fresh port with storage cleared first.
+The findings add to the pinned list; they do not change what was decided there.
+
+**Keep / Use / Remove — pass.** Keeping an activity wrote only to the activities
+store; the plan count stayed at zero and a distinct date and time in the form
+were untouched, and the status line read "…is kept for reuse. No plan was
+added." While the words were unchanged the Keep button disabled itself to
+"Activity kept", so a duplicate could not be made; changing the words
+re-enabled it and kept a second, separately identified template. Using an
+activity while the form held different words opened the in-place choice —
+Cancelling kept the scratch words, Confirming replaced them and left the date
+and time intact. Removing first showed a prompt stating plans stay as they are;
+Cancelling wrote nothing, and Confirming removed only that template while a
+plan already built from it remained ("Existing plans are unchanged").
+
+**Version 3 backup round-trip — pass.** The real Download backup button produced
+a `version: 3` file (verified against the browser's captured download) and
+reported "Nothing was uploaded." Re-selecting that same file over non-empty
+storage previewed the four parts separately; restoring stones, plans, activities
+and checkpoint each skipped the matching records ("0 new … restored. Matching
+records already here were kept") without duplication. A hand-made file holding
+the same stone id with different words was rejected for that part only —
+"A stone with the same ID contains different words or metadata. The pile was
+left unchanged" — and the stored stone kept its original text.
+
+**Keyboard confirmations, English and Swedish — pass.** With a remove
+confirmation open, Enter on the focused Cancel button closed it and wrote
+nothing; Tab to "Yes, remove activity" then Enter completed the removal. The
+same flow in Swedish showed the translated prompt and buttons ("Behåll den
+sparade aktiviteten" / "Ja, ta bort aktiviteten") and gave a Swedish status line.
+
+**Narrow layouts — one real defect found.** Long activity names and multiline
+notes, including an unbreakable token, wrap inside their cards at 320, 375 and
+desktop because the note text uses `overflow-wrap: anywhere`. The header
+navigation, however, overflows horizontally below about 540px:
+`.top-navigation` is a single-row flex with no `flex-wrap`, so the five buttons
+run past the viewport (at 320px the document scroll width was 336 against a
+client width of 305; at 375px it was 362 against 360). This is the
+wrap-versus-type-scale question left open on 2026-12-19. The simplest fix is to
+let `.top-navigation` wrap onto two centred rows at the narrowest widths rather
+than shrink the type further, but it is a visual choice and is left for Sloth.
+Screenshots were taken at 320, 375 and 1280 CSS pixels.
+
+Screenshots and any temporary backup files were kept outside the repository.
+Nothing was committed, pushed or deployed in this walk.
