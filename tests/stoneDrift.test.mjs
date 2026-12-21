@@ -241,24 +241,23 @@ test("an export and restore keep the marker working without a format change", ()
   assert.ok(html.includes(MARKER), "the restored stone is marked by its own copy, not by a field");
 });
 
-test("a removed source is still fatal, which is the other design choice", () => {
+test("a removed source keeps its stone and says the page is gone, not changed", () => {
   const browser = openBrowser();
-  seedStone(browser, ORIGINAL);
+  seedStone(browser, ORIGINAL, { sourceId: "not-a-landing" });
   const tab = openTab(browser);
-  tab.landings.find((l) => l.id === "size").text = REWRITTEN;
 
-  const gone = { ...tab.createBackup(), stones: [{
-    id: "kept-1", kind: "saved", sourceId: "not-a-landing", text: ORIGINAL,
-    createdAt: "2026-12-01T09:00:00.000Z",
-  }] };
-  let rejected = null;
-  try {
-    tab.parseBackup(JSON.stringify(gone), "gone.json");
-  } catch (error) {
-    rejected = error.message;
-  }
-  console.log(JSON.stringify({ rejectedWhileMissingSource: rejected }, null, 1));
-  // `isValidStoredStone` (`:660-666`) requires the id to exist, so disappearance fails the whole file
-  // at `:473` while drift now renders a note. Loud for the gone page, quiet for the changed one.
-  assert.equal(rejected, "backup-invalid");
+  assert.equal(tab.state.stones.length, 1, "the stone is still read");
+  assert.deepEqual(tab.errors, [], "a gone source is not a read failure");
+  const html = pileText(tab);
+  assert.ok(html.includes(ORIGINAL), "it keeps the words it had");
+  assert.ok(html.includes(tab.messages.en["pile.gone"]), "the stone says the page is no longer in the archive");
+  assert.ok(!html.includes(MARKER), "gone is not drawn as drift");
+  assert.ok(html.includes('class="stone-gone"'), "it has its own note");
+
+  // Until 2026-12-21 this suite's last test asserted the opposite: `isValidStoredStone`
+  // (`:660-666`) rejected the id, which failed the whole read at `:473`. The pile now
+  // degrades by the stone; `tests/goneSource.test.mjs` covers the rest.
+  const roundTrip = tab.parseBackup(JSON.stringify(tab.createBackup()), "gone.json");
+  assert.equal(roundTrip.stones.length, 1, "a backup carrying a gone stone parses now");
+  assert.equal(roundTrip.stones[0].sourceId, "not-a-landing", "and the reference is kept as it was");
 });

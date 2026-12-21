@@ -662,7 +662,7 @@ function isValidStoredStone(stone) {
     typeof stone.text === "string" && stone.text.trim().length > 0 && stone.text.length <= 4000 &&
     typeof stone.createdAt === "string" && Number.isFinite(Date.parse(stone.createdAt)) &&
     ((stone.kind === "own" && stone.sourceId === null) ||
-      (stone.kind === "saved" && landings.some((landing) => landing.id === stone.sourceId)));
+      (stone.kind === "saved" && typeof stone.sourceId === "string" && stone.sourceId.length > 0));
 }
 
 function loadStones() {
@@ -1041,8 +1041,8 @@ function renderPileScreen() {
         const drifted = stone.kind === "saved" && Boolean(source) && source.text !== stone.text;
         return `<article class="kept-stone">
           <p class="eyebrow">${stone.kind === "own" ? escapeHtml(t("pile.ownWords")) : source ? `${escapeHtml(t("home.from"))} · ${escapeHtml(source.author)}` : escapeHtml(t("home.from"))} <span class="stone-date">${escapeHtml(formatDate(new Date(stone.createdAt), { day: "numeric", month: "short", year: "numeric" }))}</span></p>
-          <p class="stone-text" ${source ? 'lang="en"' : ""}>${escapeHtml(stone.text)}</p>
-          ${drifted ? `<p class="stone-changed">${escapeHtml(t("pile.changed"))}</p>` : ""}
+          <p class="stone-text" ${stone.kind === "saved" ? 'lang="en"' : ""}>${escapeHtml(stone.text)}</p>
+          ${drifted ? `<p class="stone-changed">${escapeHtml(t("pile.changed"))}</p>` : stone.kind === "saved" && !source ? `<p class="stone-gone">${escapeHtml(t("pile.gone"))}</p>` : ""}
           <div class="stone-bottom">${source ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(source.title)} <span aria-hidden="true">↗</span></a>` : `<span class="muted">${escapeHtml(t("pile.privateNote"))}</span>`}
             ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="${escapeHtml(t("pile.removeLabel", { text: stone.text.slice(0, 60) }))}">${escapeHtml(t("action.remove"))}</button>` : ""}
           </div>
@@ -1311,7 +1311,7 @@ appRoot.addEventListener("click", async (event) => {
     case "export-stones": {
       const contents = state.stones.map((stone) => {
         const source = landings.find((landing) => landing.id === stone.sourceId);
-        return `${stone.text}\n\n${source ? `${source.author} — ${source.title} (${t("home.excerpt")})\n${source.url}` : t("export.ownWords")}\n${t("export.saved")}: ${stone.createdAt}`;
+        return `${stone.text}\n\n${source ? `${source.author} — ${source.title} (${t("home.excerpt")})\n${source.url}` : stone.kind === "saved" ? t("pile.gone") : t("export.ownWords")}\n${t("export.saved")}: ${stone.createdAt}`;
       }).join("\n\n---\n\n");
       const url = URL.createObjectURL(new Blob([`${t("export.title")}\n\n${contents}\n`], { type: "text/plain;charset=utf-8" }));
       const link = document.createElement("a");
