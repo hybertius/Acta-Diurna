@@ -28,6 +28,15 @@ describe how things are here; they are not orders.
   Chromium, so the first run needs no extra download. If its tools are missing
   from a session, that is the connector not being attached to this one, not a
   broken install: a new session attaches it again.
+- Two suites: `tests/reliability.test.mjs` and `tests/stoneDrift.test.mjs`. The
+  drift suite composes locale, domain, weekly-summary and app into one fake
+  browser tab, so the note is read from a rendered pile rather than a helper.
+- The locale parity check matches a fixed list of key prefixes, so a missing
+  `pile.*` string passes it; `tests/stoneDrift.test.mjs` is what reads both
+  languages of `pile.changed`.
+- A free-running copy lives at `https://github.com/hybertius/Acta-Diurnas`, with
+  its own `acta-diurnas.` storage prefix and its own publish run. The drift note
+  was built there first and ported here as `8e92859` on 2026-12-21.
 
 ## Publishing
 

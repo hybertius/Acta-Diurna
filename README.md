@@ -11,15 +11,17 @@ gallery — and a static, build-free site: plain HTML, CSS and ES modules, with 
 framework, no dependencies and no server. Everything a visitor keeps stays in that
 browser's `localStorage`; nothing is sent anywhere.
 
-*Current state verified against the code on 2026-12-20.*
+*Current state verified against the code on 2026-12-21.*
 
 ## The five paths
 
 - **Home / Dagen** — a small landing: three attributed Cairns excerpts, manual
   browsing (**Find another**), and **Keep in my pile** to save one privately. A
   local selection, not a live connection to the archive.
-- **My pile / Min hög** — your saved excerpts and personal notes. Deletion asks in
-  place. Two ways out: **Download a text copy** for reading, and **Backup and
+- **My pile / Min hög** — your saved excerpts and personal notes. A kept excerpt
+  holds the words it was kept with, and says so quietly when the archive page has
+  since been reworded; the copy in your pile never changes under you. Deletion asks
+  in place. Two ways out: **Download a text copy** for reading, and **Backup and
   return** for a restorable file (below).
 - **Planning / Planera** — your own title, date, optional time and notes; a week
   view and upcoming/earlier lists. **Saved activities** are reusable templates:
@@ -54,6 +56,10 @@ changes inside the open app, but not a reload — **Save plan** and **Keep draft
 later** are the explicit keeping actions. A kept draft checkpoint restores when you
 reopen the app; saving a stone clears its unchanged checkpoint, and a newer
 checkpoint from another tab is left alone.
+
+Keeping a stone writes its text once. Later visits compare that copy with whatever
+the landing says now, which is why a reworded page shows as a note rather than
+silently rewriting what you saved.
 
 ## Backup and return
 
@@ -118,15 +124,30 @@ the tests, prepares the app-only package and uploads only `dist/`; it does not r
 pushes or pull requests. Only the files listed in `tools/prepare-static.mjs` are
 published — `docs/`, `tests/` and `AGENTS.md` stay in the repository.
 
+[Acta-Diurnas](https://github.com/hybertius/Acta-Diurnas) is a free-running copy of
+this app, published at its own address. It writes to a separate set of
+`localStorage` keys, so the two piles never meet, and it keeps this repository as its
+upstream remote, so work there cannot reach the site you are reading. Backup files
+carry between the two unchanged.
+
 ## Reliability checks
 
-`node --test tests/reliability.test.mjs` (Node 24, no dependency install) runs the
-application logic in isolated browser-like contexts sharing storage and a lock queue.
-It covers storage and backup round-trips, locale catalogue parity, draft and
-selection preservation, and the publish guard. 87 cases as of 2026-12-20 — run the
-command for the live count. Private writes happen under same-origin Web Locks; if
-locking is unavailable, saves stop with a warning rather than risk overwriting
-another tab. A standing cross-surface browser pass lives in
+Two suites, both `node --test` on Node 24 with no dependency install, running the
+application logic in isolated browser-like contexts that share storage and a lock
+queue.
+
+`node --test tests/reliability.test.mjs` covers storage and backup round-trips,
+locale catalogue parity, draft and selection preservation, and the publish guard —
+87 cases as of 2026-12-20, run the command for the live count. Private writes happen
+under same-origin Web Locks; if locking is unavailable, saves stop with a warning
+rather than risk overwriting another tab.
+
+`node --test tests/stoneDrift.test.mjs` covers the kept-stone comparison: agreement
+shows nothing, drift shows the older words beside the note in both interface
+languages, a stone you wrote yourself is never marked, and an export and restore
+round trip keeps the note without a format change — 6 cases.
+
+A standing cross-surface browser pass lives in
 [docs/browser-smoke-checks.md](docs/browser-smoke-checks.md) — run it against a local
 server, never the published site.
 
@@ -135,7 +156,7 @@ server, never the published site.
 - `src/` — markup, styles and ES-module scripts
 - `assets/` — images, icons and other static assets
 - `tools/` — local-only build helpers (not published)
-- `tests/` — the Node reliability suite
+- `tests/` — the Node suites: reliability and stone drift
 - `docs/` — product and design decisions, dated snapshots and retired documents
 - `Older Builds/` — runnable preserved snapshots, each with its own notes, plus
   `Older Docs/` for guides the current app retired
@@ -153,7 +174,7 @@ server, never the published site.
 - [campfire-draft.md](docs/campfire-draft.md) and
   [user-feedback.md](docs/user-feedback.md).
 - **Retired READMEs** live in `docs/Readme Iterations/`, the most recent being
-  [README-2026-12-20.md](<docs/Readme Iterations/README-2026-12-20.md>). This README
+  [README-2026-12-21.md](<docs/Readme Iterations/README-2026-12-21.md>). This README
   supersedes it; the archive is kept as a record of how the reasoning evolved —
   something to see, not something to measure value against.
 - **Superseded guides** from the training planner live in
