@@ -1038,9 +1038,11 @@ function renderPileScreen() {
       ${renderStonesWarning()}${renderDraftWarning()}
       ${state.stones.length ? `<div class="stone-list">${state.stones.map((stone) => {
         const source = landings.find((landing) => landing.id === stone.sourceId);
+        const drifted = stone.kind === "saved" && Boolean(source) && source.text !== stone.text;
         return `<article class="kept-stone">
           <p class="eyebrow">${stone.kind === "own" ? escapeHtml(t("pile.ownWords")) : `${escapeHtml(t("home.from"))} · ${escapeHtml(source.author)}`} <span class="stone-date">${escapeHtml(formatDate(new Date(stone.createdAt), { day: "numeric", month: "short", year: "numeric" }))}</span></p>
           <p class="stone-text" ${source ? 'lang="en"' : ""}>${escapeHtml(stone.text)}</p>
+          ${drifted ? `<p class="stone-changed">${escapeHtml(t("pile.changed"))}</p>` : ""}
           <div class="stone-bottom">${source ? `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer" lang="en">${escapeHtml(source.title)} <span aria-hidden="true">↗</span></a>` : `<span class="muted">${escapeHtml(t("pile.privateNote"))}</span>`}
             ${state.removingStoneId !== stone.id ? `<button class="text-action remove-stone" type="button" data-action="remove-stone" data-stone-id="${escapeHtml(stone.id)}" aria-label="${escapeHtml(t("pile.removeLabel", { text: stone.text.slice(0, 60) }))}">${escapeHtml(t("action.remove"))}</button>` : ""}
           </div>
