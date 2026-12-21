@@ -31,9 +31,12 @@ describe how things are here; they are not orders.
 - Two suites: `tests/reliability.test.mjs` and `tests/stoneDrift.test.mjs`. The
   drift suite composes locale, domain, weekly-summary and app into one fake
   browser tab, so the note is read from a rendered pile rather than a helper.
-- The locale parity check matches a fixed list of key prefixes, so a missing
-  `pile.*` string passes it; `tests/stoneDrift.test.mjs` is what reads both
-  languages of `pile.changed`.
+- Two locale guards, neither covering a key missing from both catalogues: the parity
+  test (`tests/reliability.test.mjs:542`) compares the en and sv key sets, and the
+  render test (`:192`) scans only for `planner|plan|plans|backup|week|notice|warning`
+  leftovers. `translate` throws on a missing key, so the both-catalogue case fails
+  loudly at a drifted stone — which `tests/stoneDrift.test.mjs` renders in both
+  languages.
 - A free-running copy lives at `https://github.com/hybertius/Acta-Diurnas`, with
   its own `acta-diurnas.` storage prefix and its own publish run. The drift note
   was built there first and ported here as `8e92859` on 2026-12-21.
