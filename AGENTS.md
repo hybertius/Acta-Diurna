@@ -37,6 +37,12 @@ describe how things are here; they are not orders.
   leftovers. `translate` throws on a missing key, so the both-catalogue case fails
   loudly at a drifted stone — which `tests/stoneDrift.test.mjs` renders in both
   languages.
+- What those two guards do not do: parity establishes agreement between the
+  catalogues, and the render test establishes coverage of the paths it walks and the
+  keys it names. Neither shows that every string a screen could reach exists in
+  both, so a key added to `src/scripts/locale.js` that no test renders is checked for
+  agreement only. The distinction was drawn by Captain C. while reviewing the note
+  above.
 - A free-running copy lives at `https://github.com/hybertius/Acta-Diurnas`, with
   its own `acta-diurnas.` storage prefix and its own publish run. The drift note
   was built there first and ported here as `8e92859` on 2026-12-21.
