@@ -20,9 +20,9 @@ browser's `localStorage`; nothing is sent anywhere.
   local selection, not a live connection to the archive.
 - **My pile / Min hög** — your saved excerpts and personal notes. A kept excerpt
   holds the words it was kept with, and says so quietly when the archive page has
-  since been reworded; the copy in your pile never changes under you. Deletion asks
-  in place. Two ways out: **Download a text copy** for reading, and **Backup and
-  return** for a restorable file (below).
+  since been reworded or has gone from the archive; the copy in your pile never
+  changes under you. Deletion asks in place. Two ways out: **Download a text copy**
+  for reading, and **Backup and return** for a restorable file (below).
 - **Planning / Planera** — your own title, date, optional time and notes; a week
   view and upcoming/earlier lists. **Saved activities** are reusable templates:
   **Keep** stores name and notes only, **Use** fills the form without touching the
@@ -59,7 +59,10 @@ checkpoint from another tab is left alone.
 
 Keeping a stone writes its text once. Later visits compare that copy with whatever
 the landing says now, which is why a reworded page shows as a note rather than
-silently rewriting what you saved.
+silently rewriting what you saved. If a landing has gone from the archive
+altogether, that one stone carries a note saying so — the page is no longer there,
+the stone keeps its words — while the rest of the pile, saving and backups carry
+on.
 
 ## Backup and return
 
@@ -132,7 +135,7 @@ carry between the two unchanged.
 
 ## Reliability checks
 
-Two suites, both `node --test` on Node 24 with no dependency install, running the
+Three suites, all `node --test` on Node 24 with no dependency install, running the
 application logic in isolated browser-like contexts that share storage and a lock
 queue.
 
@@ -147,6 +150,11 @@ shows nothing, drift shows the older words beside the note in both interface
 languages, a stone you wrote yourself is never marked, and an export and restore
 round trip keeps the note without a format change — 6 cases.
 
+`node --test tests/goneSource.test.mjs` covers a kept stone whose source page is
+gone: the stone keeps its words and says the page is no longer in the archive in
+both interface languages, is not drawn as drift, survives an export and restore,
+and keeping and saving still work beside it — 7 cases.
+
 A standing cross-surface browser pass lives in
 [docs/browser-smoke-checks.md](docs/browser-smoke-checks.md) — run it against a local
 server, never the published site.
@@ -156,7 +164,7 @@ server, never the published site.
 - `src/` — markup, styles and ES-module scripts
 - `assets/` — images, icons and other static assets
 - `tools/` — local-only build helpers (not published)
-- `tests/` — the Node suites: reliability and stone drift
+- `tests/` — the Node suites: reliability, stone drift and gone source
 - `docs/` — product and design decisions, dated snapshots and retired documents
 - `Older Builds/` — runnable preserved snapshots, each with its own notes, plus
   `Older Docs/` for guides the current app retired

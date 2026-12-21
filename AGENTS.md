@@ -28,9 +28,16 @@ describe how things are here; they are not orders.
   Chromium, so the first run needs no extra download. If its tools are missing
   from a session, that is the connector not being attached to this one, not a
   broken install: a new session attaches it again.
-- Two suites: `tests/reliability.test.mjs` and `tests/stoneDrift.test.mjs`. The
-  drift suite composes locale, domain, weekly-summary and app into one fake
-  browser tab, so the note is read from a rendered pile rather than a helper.
+- Three suites: `tests/reliability.test.mjs`, `tests/stoneDrift.test.mjs` and
+  `tests/goneSource.test.mjs`. The drift and gone-source suites compose locale,
+  domain, weekly-summary and app into one fake browser tab, so the notes are read
+  from a rendered pile rather than a helper.
+- A kept stone whose source page is gone no longer blanks the pile: the stone
+  keeps its words and shows `pile.gone` in its own note (`src/scripts/app.js:1045`)
+  in both languages, while the rest of the pile, saving and backups carry on. Only
+  a stone whose stored shape is broken still stops the read. Built in the copy and
+  ported here on 2026-12-21, attribution guard first (`:1043`); the validator at
+  `:665` now checks the stone's shape, not whether its landing still exists.
 - Two locale guards, neither covering a key missing from both catalogues: the parity
   test (`tests/reliability.test.mjs:542`) compares the en and sv key sets, and the
   render test (`:192`) scans only for `planner|plan|plans|backup|week|notice|warning`
@@ -45,7 +52,9 @@ describe how things are here; they are not orders.
   above.
 - A free-running copy lives at `https://github.com/hybertius/Acta-Diurnas`, with
   its own `acta-diurnas.` storage prefix and its own publish run. The drift note
-  was built there first and ported here as `8e92859` on 2026-12-21.
+  was built there first and ported here as `8e92859` on 2026-12-21; the
+  attribution guard and the gone-source degradation came over from the copy the
+  same day.
 
 ## Publishing
 
