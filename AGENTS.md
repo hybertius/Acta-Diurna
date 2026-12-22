@@ -9,6 +9,10 @@ describe how things are here; they are not orders.
   dependencies and no server. The default branch is `master`.
 - One of four public surfaces: the L.O.R.E. Cairns archive, its wiki, the
   gallery, and this app.
+  - *(Dated 2026-12-22: that count still means the destinations a visitor is
+    routed between. `Acta-Diurnas` and `Acta-Three` are published siblings of this
+    app, each with its own storage prefix — variants, not new surfaces. Sloth's
+    call.)*
 - Everything a visitor keeps stays in that browser's `localStorage`; nothing is
   sent anywhere.
 
@@ -37,6 +41,10 @@ describe how things are here; they are not orders.
   `tests/goneSource.test.mjs`. The drift and gone-source suites compose locale,
   domain, weekly-summary and app into one fake browser tab, so the notes are read
   from a rendered pile rather than a helper.
+  - *(Dated 2026-12-22: **five** suites now. `tests/linkChain.test.mjs` and
+    `tests/publicLogs.test.mjs` joined them; counts that day were `publicLogs` 9,
+    `linkChain` 8, `reliability` 87, `stoneDrift` 6, `goneSource` 7. Run the
+    commands for the live count.)*
 - A kept stone whose source page is gone no longer blanks the pile: the stone
   keeps its words and shows `pile.gone` in its own note (`src/scripts/app.js:1045`)
   in both languages, while the rest of the pile, saving and backups carry on. Only
@@ -60,6 +68,34 @@ describe how things are here; they are not orders.
   was built there first and ported here as `8e92859` on 2026-12-21; the
   attribution guard and the gone-source degradation came over from the copy the
   same day.
+  - *(Dated 2026-12-22: a second sibling exists,
+    `https://github.com/hybertius/Acta-Three`, a SHA-256 repository published at
+    `https://hybertius.github.io/Acta-Three/` under the `acta-three.` prefix.
+    Nothing crosses between it and this repository by git — different object
+    formats — so work moves as patches with signed chain links.)*
+
+## The public log surface
+
+*(Added 2026-12-22. `docs/public-logs.md` is the mechanism document; this is the
+short version of what changed here.)*
+
+- Three pages joined the app: `src/public-logs.html` (read-only viewer),
+  `src/public-log-compose.html` (composer with the consent gate) and
+  `src/public-logs-notice.html` (the notice, at `v1.1`). A `nav` row after
+  `</main>` in `src/index.html` offers both links, with relative `href`s because
+  `tests/reliability.test.mjs` matches them against packaged filenames.
+- Four data files came with them: `src/public-logs.chain.json` (a pure array of
+  bare `log-entry` links), `src/public-logs.payloads.json`,
+  `src/public-chain-keys.json` and `src/public-logs-config.json`.
+- This repository carries a **copy** of the master log chain held by Acta-Three,
+  byte-identical from blob output, so the three published sites report one chain
+  head. Edits to a chain belong to the master; a sibling never amends its own.
+- The surface touches no pile key. The composer autosaves to
+  `acta-diurna.public-log-draft.v1` only, and opening the mail app does not clear
+  it — `Clear draft` is the only removal. The viewer writes nothing at all.
+- `src/scripts/app.js`, `locale.js`, `domain.js`, `weekly-summary.js` and
+  `src/styles/` are unchanged by this work, which is why visitors' screens stayed
+  as they were. Published by the manual run `51103716296` on `199f1bd`.
 
 ## Publishing
 
@@ -67,6 +103,12 @@ describe how things are here; they are not orders.
   when started by hand on `master`, and Sloth starts it.
 - Only the files listed in `tools/prepare-static.mjs` are published; `docs/`,
   `tests/` and this file stay in the repository.
+  - *(Dated 2026-12-22: that list is 29 files, 30 with `.nojekyll`, after the
+    public log pages, scripts and data files were added. The `prepare` job now
+    runs `reliability`, `publicLogs` and
+    `node tools/verify-public-chain.mjs --release` before packaging — the last one
+    refuses a placeholder mailbox, GPG key, draft `noticeVersion` or a notice still
+    carrying `PLACEHOLDER-LEGAL-TEXT`.)*
 
 ## How the docs are kept
 

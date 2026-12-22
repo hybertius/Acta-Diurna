@@ -13,6 +13,14 @@ browser's `localStorage`; nothing is sent anywhere.
 
 *Current state verified against the code on 2026-12-21.*
 
+*(Dated 2026-12-22: the public log surface arrived after that date, so the paths
+listed below are the private app screens and the log pages are described in
+[docs/public-logs.md](docs/public-logs.md) and in `AGENTS.md`. The "four public
+surfaces" line above still counts the destinations a visitor is routed between;
+[Acta-Diurnas](https://github.com/hybertius/Acta-Diurnas) and
+[Acta-Three](https://github.com/hybertius/Acta-Three) are published siblings of this
+app under their own storage prefixes — variants, not new surfaces.)*
+
 ## The five paths
 
 - **Home / Dagen** — a small landing: three attributed Cairns excerpts, manual
@@ -38,6 +46,13 @@ browser's `localStorage`; nothing is sent anywhere.
 There is no account, publishing flow, notification service or live feed. Keeping a
 stone never submits it anywhere.
 
+*(Dated 2026-12-22: one exception now stands beside those screens. A visitor may
+offer a **public log entry** — composed locally, consented to twice, sent to the
+keeper's review mailbox, and published only if the keeper accepts. There is still no
+account, no notification service and no live feed, and keeping a stone still submits
+nothing. The log pages are separate screens reached from links under the app, and
+[docs/public-logs.md](docs/public-logs.md) describes them.)*
+
 ## Temporally adjacent, not a daily obligation
 
 Acta Diurna is not a daily obligation. Landings have no designed expiry tied to the
@@ -56,6 +71,11 @@ changes inside the open app, but not a reload — **Save plan** and **Keep draft
 later** are the explicit keeping actions. A kept draft checkpoint restores when you
 reopen the app; saving a stone clears its unchanged checkpoint, and a newer
 checkpoint from another tab is left alone.
+
+*(Dated 2026-12-22: one further key exists, and it is not part of the pile —
+`acta-diurna.public-log-draft.v1`, written only while composing a public log entry,
+named per site so the published siblings never share a draft. Opening the mail app
+does not clear it; **Clear draft** does. The log viewer writes nothing at all.)*
 
 Keeping a stone writes its text once. Later visits compare that copy with whatever
 the landing says now, which is why a reworded page shows as a note rather than
@@ -127,17 +147,39 @@ the tests, prepares the app-only package and uploads only `dist/`; it does not r
 pushes or pull requests. Only the files listed in `tools/prepare-static.mjs` are
 published — `docs/`, `tests/` and `AGENTS.md` stay in the repository.
 
+*(Dated 2026-12-22: the file list is 29 entries, 30 with the empty `.nojekyll`
+marker, after the public log pages, scripts and data files joined it. The run checks
+three things before packaging: the reliability suite, the public-logs suite, and
+`node tools/verify-public-chain.mjs --release`, which refuses a placeholder mailbox,
+an unset GPG key, a draft notice version or a notice still holding placeholder legal
+text.)*
+
 [Acta-Diurnas](https://github.com/hybertius/Acta-Diurnas) is a free-running copy of
 this app, published at its own address. It writes to a separate set of
 `localStorage` keys, so the two piles never meet, and it keeps this repository as its
 upstream remote, so work there cannot reach the site you are reading. Backup files
 carry between the two unchanged.
 
+*(Dated 2026-12-22: a second sibling,
+[Acta-Three](https://github.com/hybertius/Acta-Three), is a SHA-256 repository
+published at <https://hybertius.github.io/Acta-Three/> under the `acta-three.`
+prefix. Git cannot carry commits between different object formats, so work moves as
+patches with signed chain links, and the master public log chain is held there. All
+three remain one app in three places, not three piles in one browser: a browser
+namespaces storage by origin, and GitHub Pages serves all three from the same one, so
+the prefixes are what keep them apart.)*
+
 ## Reliability checks
 
 Three suites, all `node --test` on Node 24 with no dependency install, running the
 application logic in isolated browser-like contexts that share storage and a lock
 queue.
+
+*(Dated 2026-12-22: five suites now. `node --test tests/linkChain.test.mjs` covers the
+signed link format — that a verifier trusts only the public keys it is given, and that
+a rewritten earlier link breaks the chain rather than quietly passing.
+`node --test tests/publicLogs.test.mjs` covers what a public log bundle must satisfy
+and what the release gate refuses. Both run the same way, with no install step.)*
 
 `node --test tests/reliability.test.mjs` covers storage and backup round-trips,
 locale catalogue parity, draft and selection preservation, and the publish guard —
@@ -170,6 +212,7 @@ pile.)*
 - `assets/` — images, icons and other static assets
 - `tools/` — local-only build helpers (not published)
 - `tests/` — the Node suites: reliability, stone drift and gone source
+  *(dated 2026-12-22: and link chain and public logs — five suites)*
 - `docs/` — product and design decisions, dated snapshots and retired documents
 - `Older Builds/` — runnable preserved snapshots, each with its own notes, plus
   `Older Docs/` for guides the current app retired
@@ -184,6 +227,9 @@ pile.)*
   planner and backup work.
 - [reader-routes.md](docs/reader-routes.md) — why the routes between the four
   surfaces are shaped the way they are.
+- [public-logs.md](docs/public-logs.md) — how the public log surface works: the
+  consent gate, what a browser re-verifies on its own, withdrawal by payload, and
+  what the chain deliberately does not prove.
 - [campfire-draft.md](docs/campfire-draft.md) and
   [user-feedback.md](docs/user-feedback.md).
 - **Retired READMEs** live in `docs/Readme Iterations/`, the most recent being
