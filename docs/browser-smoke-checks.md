@@ -126,3 +126,56 @@ disposable words. No real pile, public submission or production data was used.
 The downloaded file stayed in the connector's output directory outside the
 repository. This walk checked the reader path and stone portability, not plan
 editing or every backup part. The only browser console error was favicon.ico 404.
+
+### 2026-12-22 — public logs on the three published sites, Playwright (system browser)
+
+Run at Sloth's ask, read-only, with nothing written into a real pile. It covered
+the public logs pages and their entry point from the app home, which is what this
+work added; the archive, gallery and wiki checks above were not re-run.
+
+Origins: `https://hybertius.github.io/Acta-Three/`, `…/Acta-Diurnas/` and the
+live `…/Acta-Diurna/`.
+
+- **Viewer — pass on all three.** `public-logs.html` fetched its own
+  `./public-logs.chain.json`, `./public-logs.payloads.json` and
+  `./public-chain-keys.json` and reported `status ok`: "Chain OK — 0 published
+  entries yet (genesis chain verified in your browser)", with chain head
+  `0000…0000` identically on each site. The Re-verify button took a real click on
+  Acta-Three, showed the transient "Verifying chain and payloads locally in your
+  browser…", and returned to the same banner and head. No sealed-entry controls
+  appear, which is right while the chain is empty — Copy GPG and Download `.asc`
+  belong to an entry, so they stay unexercised until the first log entry lands.
+- **Compose — pass on all three.** `pgp-sloth-sender` is the preselected encoding,
+  both consent boxes start unticked, and `download-packet` and `mailto-btn` are
+  disabled. Each consent has its own `label[for]` and no label holds the notice
+  link (`label a` count 0); the notice link sits in its own paragraph ahead of the
+  boxes. The review mailbox line reads `lorecairns@proton.me`, and the
+  manual-encode line names the sender fingerprint plus `<your-own-key-id>`.
+- **Draft scoping — pass, and worth the check.** All three sites share one origin,
+  and a browser namespaces `localStorage` by origin rather than by path, so these
+  sites can collide by design. Typing a nickname on Acta-Three wrote exactly
+  `acta-three.public-log-draft.v1`; on Acta-Diurnas it wrote exactly
+  `acta-diurnas.public-log-draft.v1`. The draft is per site, not shared. Clear
+  draft emptied the fields and removed its key. Nothing was typed on the live app;
+  its compose page was read as loaded.
+- **Notice — pass on all three.** `v1.1`, five numbered sections including "3.
+  What the toggles mean", zero `PLACEHOLDER-LEGAL-TEXT`, no IMY mention, the
+  retention sentence with its two-month ceiling, and the verbatim line "If your
+  stone gets published — a copy is at hand." Rendered body text measured 4228
+  characters on each site.
+- **Home entry point — pass on all three.** The nav row after `</main>` offers
+  both logs links with relative `href`s and reaches the viewer, and the app booted
+  with three children in `#app` on each. Acta-Three's title stays
+  `Acta-Three — A place to land`; the copy and the live app both read
+  `Acta Diurna — A place to land`, unchanged by this work.
+- **Storage hygiene.** The profile already held one unrelated key
+  (`vitepress-theme-appearance`) before the first navigation, and no `acta-*` key
+  existed at any point. Each key this pass wrote was removed by the page's own
+  Clear draft, so the pool ends where it started.
+- **Console.** One error across the whole session: the known `favicon.ico` 404 at
+  `https://hybertius.github.io/favicon.ico`. No page errors, and no failed fetch
+  of chain, payloads or keys on any site.
+
+Not covered here: the Swedish strings and a keyboard-only walk of these pages —
+switching language writes a locale key on a published origin, so that stays a
+local run — the sealed-entry controls, and any real submission.
