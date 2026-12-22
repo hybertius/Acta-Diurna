@@ -159,6 +159,11 @@ A standing cross-surface browser pass lives in
 [docs/browser-smoke-checks.md](docs/browser-smoke-checks.md) — run it against a local
 server, never the published site.
 
+*(Dated note, 2026-12-22: "never the published site" became **Ask** at Sloth's
+word — browser checks on a published site are welcome when he asks or in a
+routine operation, and after asking first otherwise. Still never into a real
+pile.)*
+
 ## Project structure
 
 - `src/` — markup, styles and ES-module scripts

@@ -23,6 +23,11 @@ describe how things are here; they are not orders.
   `docs/browser-smoke-checks.md`. Run it against a local server on a fresh port,
   or a private browser profile, so one walk's `localStorage` does not leak into
   the next; never run these checks against the published site.
+  - *(Dated note, 2026-12-22 — the "never" above is now **Ask, not Never**, at
+    Sloth's word: browser checks on a published site are allowed when Sloth
+    asks for them or as part of a routine operation, and otherwise after
+    asking first. Never write into a real pile; on a published app origin use a
+    separate/private profile or clean up what you write.)*
 - A Playwright connector can drive those checks in a real browser. On this
   machine it launches the installed system browser, not a separately bundled
   Chromium, so the first run needs no extra download. If its tools are missing

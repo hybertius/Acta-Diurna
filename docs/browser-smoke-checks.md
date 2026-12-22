@@ -29,6 +29,16 @@ in that repository's `AGENTS.md`.
   `…/L.O.R.E-Cairns-Wiki/`, `…/L.O.R.E-Cairns-Gallery/`. Read-only checks:
   arrival, navigation, rendering.
 
+*(Dated note, 2026-12-22 — "Never run these checks against the published site"
+above is now **Ask, not Never**. At Sloth's word ("as long as you ask first or
+if it's a routine operation"), browser checks against a published site are
+allowed when Sloth asks for them or as part of a routine operation, and
+otherwise after asking him first. Two things do not change: never write into a
+real pile, and on any Acta Diurna-family **published** origin prefer a separate
+or private browser profile — or clean up every key written — because
+`localStorage` on that origin may hold a real visitor's pile. HTTP checks and
+Actions-status checks remain routine and need no asking.)*
+
 ## Acta Diurna — interaction
 
 - [ ] Home loads with no console errors apart from a `favicon.ico` 404.
