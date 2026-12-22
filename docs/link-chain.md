@@ -107,8 +107,8 @@ Acta-Three repository and only touches file paths given to it.
 
 ## Cross-format transfer flow (patches with chain links)
 
-Nothing here uses `git pull` across formats. Content crosses as patches, and
-the chain records provenance explicitly:
+Nothing here uses `git pull` across formats. Content crosses as patches, and the
+chain records provenance explicitly:
 
 1. **Source side** (say Acta-Three, SHA-256) commits work. Its commit hash is 64
    hex characters. Export the patch:
