@@ -119,6 +119,43 @@ chain records provenance explicitly:
    whose `ref` values include both 64-hex SHA-256 commits and 40-hex SHA-1
    commits — one visible verifiable chain, two separate git repositories.
 
+*(Dated note, 2026-12-22, from the sixth bridge link: `sign` takes `--ref` as a
+free string and `verify-patch` never looks at its shape, so an abbreviated commit
+hash chains without complaint. The first signing of link 6 used the short hash
+printed by `git commit` — `199f1bd` — and verified green. Take `--ref` from
+`git rev-parse HEAD` instead, and if a short ref is already in the chain, restore
+the chain to its previous length and sign that link again rather than appending a
+correction.)*
+
+## Two chains, one record shape
+
+*(Added 2026-12-22, when the public log surface arrived and used this same format
+for a second ledger.)*
+
+- A **chain** is a file of these links; the record shape does not say which chain
+  it is. Acta-Three holds two: `docs/bridge-transfers.chain.json` (`kind:
+  "code-transfer"`, the patch flow above) and `src/public-logs.chain.json`
+  (`kind: "log-entry"`, one link per visitor log offered). `tools/link-chain.mjs`
+  signs and verifies either with no change — only `kind`, the content being
+  fingerprinted and the `ref` target differ.
+- **Acta-Three holds the master for each.** The log chain is copied
+  byte-identically into the sibling repositories so all three published sites
+  report one head; the transfer chain lives in Acta-Three alone. A copy never
+  amends its own ledger — work arrives as a patch, the master's chain gains the
+  link, and the updated file is copied back out.
+- **The push guard enforces append-only across commits.** A push that adds or
+  modifies a `*.link.json` or `*.chain.json` is verified with the public keys in
+  `~/.qoder/hooks/chain-trusted-keys.json`, and its earlier links must appear in
+  the committed file unchanged and in order. A trusted signature does not lift
+  that: a trusted key can add a link, not rewrite ones already pushed. Pushes with
+  no chain files are unaffected, and no push marker lifts this check.
+- **Withdrawal edits the payloads, never the chain.** A log's text is keyed by its
+  link digest in `src/public-logs.payloads.json`, so taking an entry back moves
+  that digest from `entries` to `withdrawn` and leaves every link, signature and
+  `prevSha256` exactly where it was. The chain then still proves that an entry was
+  offered and when, while the viewer shows it as withdrawn.
+  `docs/public-logs.md` describes that surface.
+
 ## What this does not prove (kept explicit)
 
 - **Chain integrity, order and signer identity only.** It does not prove that
@@ -130,3 +167,14 @@ chain records provenance explicitly:
 - **Signatures from `signLink` are not OpenPGP signatures.** They are plain
   Ed25519 over canonical JSON so verification needs no GnuPG and works in
   browsers and offline tools without agents or keyrings.
+- **The append-only guard sits on this machine, not in the repositories.** It runs
+  before a `git push` here, so a change made elsewhere — a GitHub web edit, an
+  `gh api` upload, a clone on another computer — does not pass through it. Anyone
+  can still verify the chain from the links and the public keys; what differs is
+  where the refusal happens.
+
+*(Dated note, 2026-12-22, from the first dogfood bridge: on Windows `core.autocrlf`
+can check out CRLF working-tree files where another checkout holds LF. For
+confirmation links over a file's state, hash the **committed git blob bytes**
+(`git show <commit>:<path>`), not the working-tree checkout — git blobs are
+platform-independent, and that is how `L2` and `L4` were signed.)*
