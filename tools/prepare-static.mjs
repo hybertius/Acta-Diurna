@@ -23,6 +23,17 @@ const files = [
   "assets/activity-time.svg",
   "assets/selection-activity.svg",
   "assets/selection-time.svg",
+  "src/scripts/link-chain.js",
+  "src/scripts/public-log-format.js",
+  "src/scripts/public-logs-view.js",
+  "src/scripts/public-log-compose.js",
+  "src/public-logs.html",
+  "src/public-log-compose.html",
+  "src/public-logs-notice.html",
+  "src/public-logs.chain.json",
+  "src/public-logs.payloads.json",
+  "src/public-chain-keys.json",
+  "src/public-logs-config.json",
 ];
 const entries = await Promise.all(files.map(async (file) => {
   const data = await readFile(resolve(root, file));

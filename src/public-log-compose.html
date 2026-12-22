@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compose a public log entry — Acta</title>
+  <style>
+    body { margin: 0; background: #f4f1e8; color: #2c302b; font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.55; }
+    main { max-width: 52rem; margin: 2rem auto; padding: 0 1rem 3rem; }
+    h1 { font-size: 1.6rem; }
+    a { color: #47634f; }
+    fieldset { background: #fbf9f3; border: 1px solid #ddd6c8; border-radius: 0.6rem; margin-bottom: 1rem; padding: 1rem 1.2rem; }
+    label.field { display: block; font-weight: 600; margin-bottom: 0.4rem; }
+    input[type="text"], textarea { width: 100%; box-sizing: border-box; padding: 0.55rem; border: 1px solid #cfc8b8; border-radius: 0.4rem; font: inherit; background: #fffdf8; color: #2c302b; }
+    textarea { min-height: 10rem; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+    .radio { display: block; margin: 0.4rem 0; font-weight: 400; }
+    .consent { display: block; background: #ebe7dc; border-left: 4px solid #47634f; padding: 0.8rem 1rem; border-radius: 0.4rem; margin: 1rem 0; font-weight: 600; }
+    pre { background: #ebe7dc; padding: 0.8rem; border-radius: 0.4rem; white-space: pre-wrap; word-break: break-word; font-size: 0.8rem; }
+    button { background: #47634f; color: #fff; border: none; border-radius: 0.4rem; padding: 0.5rem 0.9rem; cursor: pointer; font: inherit; margin: 0.25rem 0.35rem 0.25rem 0; }
+    button.secondary { background: #ebe7dc; color: #2c302b; border: 1px solid #cfc8b8; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #47634f; outline-offset: 3px; }
+    .fine, #draft-status, #gpg-help, #next-steps { font-size: 0.88rem; color: #53584f; }
+    #mailbox-shown { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Compose a public log entry</h1>
+    <p class="fine">
+      <a href="./index.html">Back to Acta</a> · <a href="./public-logs.html">View published public logs</a> · <a id="notice-link" href="./public-logs-notice.html" target="_blank" rel="noopener">Read log notice</a>
+    </p>
+    <p>Everything here is prepared locally in your browser. Nothing is sent anywhere by this page. Your private pile is never touched. Only the text shown in the canonical preview can be published — private correspondence stays in your email.</p>
+
+    <fieldset>
+      <legend>1. Choose how readable it should be</legend>
+      <label class="radio"><input type="radio" name="encoding" value="pgp-sloth-sender" checked> <strong>Sealed to Sloth and to me (GPG multi-recipient)</strong> — you and the keeper can both read it later; posted publicly only as ciphertext.</label>
+      <label class="radio"><input type="radio" name="encoding" value="pgp-sloth"> <strong>Sealed to Sloth only (GPG)</strong> — only the keeper's private key opens it.</label>
+      <label class="radio"><input type="radio" name="encoding" value="plaintext"> <strong>Public plaintext</strong> — readable by anyone immediately.</label>
+      <p id="gpg-help" class="fine"></p>
+      <p id="import-key-row" hidden><button type="button" class="secondary" id="import-pgp-key">Download keeper's GPG public key (.asc)</button></p>
+      <label class="field" for="label">Public label (optional — leave blank for "A visitor"; stays public even on sealed entries)</label>
+      <input type="text" id="label" maxlength="80" placeholder="A nickname, or leave blank">
+      <label class="field" for="body">Entry text (plaintext for plaintext mode; your GPG -----BEGIN PGP MESSAGE----- block for sealed modes)</label>
+      <textarea id="body" placeholder="Write your entry — or paste your manually encoded GPG armor here"></textarea>
+      <p id="draft-status" role="status" aria-live="polite"></p>
+      <button type="button" id="download-draft" class="secondary">Download draft (.json to keep private on your device)</button>
+      <button type="button" id="clear-draft" class="secondary">Clear draft</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>2. Preview — exact canonical text that gets hashed and signed</legend>
+      <p class="fine">Only these three fields (encoding, label, body) ever enter public log files. Nothing else.</p>
+      <pre id="preview"></pre>
+    </fieldset>
+
+    <fieldset>
+      <legend>3. Consent — your decision, your call</legend>
+      <div id="consent-boxes"></div>
+      <button type="button" id="download-packet" disabled>Download submission packet (.json)</button>
+      <button type="button" id="mailto-btn" class="secondary" disabled>Open in mail app</button>
+      <p id="next-steps">After downloading: attach the packet file in an ordinary email to the review mailbox below. (Or for GPG entries you can also attach/paste the .asc directly.) Nothing reaches the chain until the keeper reviews and signs a chain link for it.</p>
+      <p id="mailbox-shown"></p>
+    </fieldset>
+  </main>
+  <script type="module" src="./scripts/public-log-compose.js"></script>
+</body>
+</html>

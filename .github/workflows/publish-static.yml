@@ -28,7 +28,11 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Check reliability and packaging
-        run: node --test tests/reliability.test.mjs
+        run: |
+          node --test tests/reliability.test.mjs
+          node --test tests/publicLogs.test.mjs
+      - name: Verify public log chain and release gate
+        run: node tools/verify-public-chain.mjs --release
       - name: Prepare static package
         run: node tools/prepare-static.mjs
       - name: Check Pages configuration
