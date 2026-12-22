@@ -3,6 +3,16 @@
 *Written 2026-12-22 by Sloth and Qoder for Acta-Three and its two siblings. Plain
 facts about the format and why it is shaped this way.*
 
+*(Dated note, 2026-12-22: this copy was re-based the same day the format was
+written, while checking an outside summary of the byte format. The earlier text
+is retired at
+[Older Builds/Older Docs/link-chain-2026-12-22.md](../Older%20Builds/Older%20Docs/link-chain-2026-12-22.md),
+where its sentences stay intact — including the "all nine fields" miscount in
+the Link digest section. The correction here: `linkDigest` covers **eight**
+fields, which the field table and `src/scripts/link-chain.js` always showed.
+Two clarifications were added below: the canonical field order is enforced by
+the serializer, and verification normalizes `pubKey` before hashing or signing.)*
+
 ## What it is for
 
 Acta-Three is a SHA-256 repository. Acta Diurna and Acta-Diurnas are SHA-1
@@ -64,12 +74,18 @@ fixed order, no spaces, no `signature` field:
 ```
 
 `src/scripts/link-chain.js` builds this in `canonicalCore(link)` for both
-signing and verification so the two never drift.
+signing and verification so the two never drift. The serializer writes each
+field explicitly, so the canonical order is enforced and never depends on how
+the link object was built or on the order fields appear in a chain file.
+
+Verification normalizes `pubKey` before rebuilding these bytes, so the signed
+and hashed form always uses the normalized key even if a file stores it
+differently.
 
 ### Link digest and chain linkage
 
 `linkDigest(link)` is the lowercase hex SHA-256 of the JSON of the **whole link**
-(all nine fields, in the same fixed order as above plus `"signature"` last),
+(all eight fields, in the same fixed order as above plus `"signature"` last),
 covering `pubKey` and `signature` as well as content. Because each link's
 `prevSha256` equals the previous link's `linkDigest`, changing, reordering or
 removing a link — or swapping its signature — breaks every link after it.
@@ -91,8 +107,8 @@ Acta-Three repository and only touches file paths given to it.
 
 ## Cross-format transfer flow (patches with chain links)
 
-Nothing here uses `git pull` across formats. Content crosses as patches, and the
-chain records provenance explicitly:
+Nothing here uses `git pull` across formats. Content crosses as patches, and
+the chain records provenance explicitly:
 
 1. **Source side** (say Acta-Three, SHA-256) commits work. Its commit hash is 64
    hex characters. Export the patch:
