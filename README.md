@@ -9,28 +9,48 @@ palette stays; source excerpts and personal words are never rewritten or transla
 It is one of four public surfaces — this app, the Cairns archive, its wiki, and the
 gallery — and a static, build-free site: plain HTML, CSS and ES modules, with no
 framework, no dependencies and no server. Everything a visitor keeps stays in that
-browser's `localStorage`; nothing is sent anywhere.
+browser's `localStorage`; nothing is sent anywhere. "Four surfaces" counts the
+destinations a visitor is routed between; the two published siblings below are
+variants of this app under their own storage prefixes, not new surfaces.
 
-*Current state verified against the code on 2026-12-21.*
+Keeping a stone saves it in this browser. The public log composer keeps a
+separate draft. If you choose to offer an entry, you send it for review through
+your own mail app — and opening the mail app leaves the draft here until you
+clear it.
 
-*(Dated 2026-12-22: the public log surface arrived after that date, so the paths
-listed below are the private app screens and the log pages are described in
-[docs/public-logs.md](docs/public-logs.md) and in `AGENTS.md`. The "four public
-surfaces" line above still counts the destinations a visitor is routed between;
-[Acta-Diurnas](https://github.com/hybertius/Acta-Diurnas) and
-[Acta-Three](https://github.com/hybertius/Acta-Three) are published siblings of this
-app under their own storage prefixes — variants, not new surfaces.)*
+*Re-based 2026-12-26. The previous front door is retired to
+[docs/Readme Iterations/README-2026-12-26.md](docs/Readme%20Iterations/README-2026-12-26.md),
+which keeps every dated turn exactly as it was written, including the answers that
+were later superseded. This file is the current answer only.*
+
+## The three copies
+
+| Local folder | Published path | Pile key prefix | Role |
+| --- | --- | --- | --- |
+| `Acta-Diurna` | `/Acta-Diurna/` | `acta-diurna.` | This app — where the Gallery and the Wiki invite a reader to keep stones |
+| `Acta Diurnas` | `/Acta-Diurnas/` | `acta-diurnas.` | Free-running published copy, keeping this repository as its upstream |
+| `Acta-Three` | `/Acta-Three/` | `acta-three.` | Published copy holding the master public log chain, in SHA-256 |
+
+All three are one app in three places, not three piles in one browser: a browser
+namespaces storage by origin, and GitHub Pages serves all three from the same one,
+so the prefixes are what keep them apart. The backup format is the same across all
+three, so a visitor who wants to carry stones across downloads a backup where they
+kept them, opens it in the other version, and chooses what to restore.
+
+[Acta-Diurnas](https://github.com/hybertius/Acta-Diurnas) keeps this repository as
+its `upstream` remote, so work there cannot reach the site you are reading.
+[Acta-Three](https://github.com/hybertius/Acta-Three) uses the SHA-256 object
+format; git cannot carry commits between different object formats, so work moves
+there as patches with signed chain links.
 
 ## The five paths
 
 - **Home / Dagen** — a small landing: three attributed Cairns excerpts, manual
   browsing (**Find another**), and **Keep in my pile** to save one privately. A
   local selection, not a live connection to the archive.
-- **My pile / Min hög** — your saved excerpts and personal notes. A kept excerpt
-  holds the words it was kept with, and says so quietly when the archive page has
-  since been reworded or has gone from the archive; the copy in your pile never
-  changes under you. Deletion asks in place. Two ways out: **Download a text copy**
-  for reading, and **Backup and return** for a restorable file (below).
+- **My pile / Min hög** — your saved excerpts and personal notes. Deletion asks in
+  place. Two ways out: **Download a text copy** for reading, and **Backup and
+  return** for a restorable file (below).
 - **Planning / Planera** — your own title, date, optional time and notes; a week
   view and upcoming/earlier lists. **Saved activities** are reusable templates:
   **Keep** stores name and notes only, **Use** fills the form without touching the
@@ -43,15 +63,39 @@ app under their own storage prefixes — variants, not new surfaces.)*
   answer to three open questions; each log hangs for a set number of days, then
   cools and clears from this browser. Nothing is sent and no author is recorded.
 
-There is no account, publishing flow, notification service or live feed. Keeping a
-stone never submits it anywhere.
+There is no account, notification service or live feed, and keeping a stone never
+submits it anywhere. One exception stands beside those screens: a visitor may offer
+a **public log entry** — composed locally, consented to twice, sent to the keeper's
+review mailbox, and published only if the keeper accepts.
 
-*(Dated 2026-12-22: one exception now stands beside those screens. A visitor may
-offer a **public log entry** — composed locally, consented to twice, sent to the
-keeper's review mailbox, and published only if the keeper accepts. There is still no
-account, no notification service and no live feed, and keeping a stone still submits
-nothing. The log pages are separate screens reached from links under the app, and
-[docs/public-logs.md](docs/public-logs.md) describes them.)*
+The three log pages are separate screens, reached from two links in a static
+footer under the app: a read-only viewer and a composer with its consent gate. The
+links are plain HTML rather than script-generated, so a reader without JavaScript —
+or an agent reading the shipped page — still finds them.
+[docs/public-logs.md](docs/public-logs.md) describes the surface. This repository
+carries a byte-identical **copy** of the master chain held by `Acta-Three`, so all
+three published sites report one head; an edit to a chain belongs to the master,
+and a sibling never amends its own.
+
+## What a kept stone tells you
+
+A kept stone remembers the words you saw that day. Its text is written once, at
+keep time, and never rewritten, so the copy *is* the wording of that day. The app
+compares those saved words against the excerpts bundled into **this copy** — three
+local landings, not a live connection to the archive — and the note you see follows
+from that comparison:
+
+- **The page has changed since you kept this** means this copy carries different
+  words for the same excerpt. A keeper may have reworded the archive page while
+  this app still carries yesterday's excerpt; the excerpt may also simply have
+  rotated out and back in with new wording. Your words stay as you kept them.
+- **The page this came from is no longer in the archive** means this copy no longer
+  carries that landing at all. The stone keeps its words and shows the note beside
+  them; the rest of the pile, saving and backups carry on.
+
+Only a stone whose stored shape is broken stops the pile from reading. Nothing is
+migrated and nothing is rewritten: stones kept before these notes existed gained
+them on a later visit.
 
 ## Temporally adjacent, not a daily obligation
 
@@ -72,17 +116,11 @@ later** are the explicit keeping actions. A kept draft checkpoint restores when 
 reopen the app; saving a stone clears its unchanged checkpoint, and a newer
 checkpoint from another tab is left alone.
 
-*(Dated 2026-12-22: one further key exists, and it is not part of the pile —
-`acta-diurna.public-log-draft.v1`, written only while composing a public log entry,
-named per site so the published siblings never share a draft. Opening the mail app
-does not clear it; **Clear draft** does. The log viewer writes nothing at all.)*
-
-Keeping a stone writes its text once. Later visits compare that copy with whatever
-the landing says now, which is why a reworded page shows as a note rather than
-silently rewriting what you saved. If a landing has gone from the archive
-altogether, that one stone carries a note saying so — the page is no longer there,
-the stone keeps its words — while the rest of the pile, saving and backups carry
-on.
+One further key is not part of the pile: `acta-diurna.public-log-draft.v1`, written
+only while composing a public log entry and named per site, so the published
+siblings never share a draft. Opening the mail app does not clear it; **Clear
+draft** does. The log viewer writes nothing at all. Fire logs and the public log
+draft both stay outside the backup file.
 
 ## Backup and return
 
@@ -126,6 +164,13 @@ background server dies with its session, so start a fresh one, and use a port yo
 have not used before (or a private browser profile) so one visitor's `localStorage`
 does not leak into the next. Available times and activities are sample data.
 
+Give each copy its own port when you compare them. The public log composer derives
+its draft key from the first path segment of the URL
+(`src/scripts/public-log-compose.js`), so two copies served in turn at the same host
+and port under `/src/` both write to `src.public-log-draft.v1` and would share one
+draft. On the published sites the segment is the repository name, so each address
+keeps its own.
+
 ## Prepare a shareable static package
 
 `node tools/prepare-static.mjs` writes `dist/` with a root `index.html`, the modules,
@@ -142,77 +187,69 @@ a backup rather than expecting it to appear.
 ## Publishing
 
 Pushing does not deploy. `.github/workflows/publish-static.yml` runs only when
-started by hand through **Run workflow** on `master`, and Sloth starts it. It checks
-the tests, prepares the app-only package and uploads only `dist/`; it does not run on
-pushes or pull requests. Only the files listed in `tools/prepare-static.mjs` are
-published — `docs/`, `tests/` and `AGENTS.md` stay in the repository.
+started by hand on `master`, and Sloth starts it. It checks the tests, prepares the
+app-only package and uploads only `dist/`; it does not run on pushes or pull
+requests. Only the files listed in `tools/prepare-static.mjs` are published —
+`docs/`, `tests/` and `AGENTS.md` stay in the repository. That list is 29 entries,
+30 with the empty `.nojekyll` marker.
 
-*(Dated 2026-12-22: the file list is 29 entries, 30 with the empty `.nojekyll`
-marker, after the public log pages, scripts and data files joined it. The run checks
-three things before packaging: the reliability suite, the public-logs suite, and
-`node tools/verify-public-chain.mjs --release`, which refuses a placeholder mailbox,
-an unset GPG key, a draft notice version or a notice still holding placeholder legal
-text.)*
+Before packaging, the run checks three things: the reliability suite, the
+public-logs suite, and `node tools/verify-public-chain.mjs --release` — the last one
+refusing a placeholder mailbox, an unset GPG key, a draft notice version, or a notice
+still holding placeholder legal text.
 
-[Acta-Diurnas](https://github.com/hybertius/Acta-Diurnas) is a free-running copy of
-this app, published at its own address. It writes to a separate set of
-`localStorage` keys, so the two piles never meet, and it keeps this repository as its
-upstream remote, so work there cannot reach the site you are reading. Backup files
-carry between the two unchanged.
+The Gallery and the Wiki deploy on pushes to `main`. Each Acta release is a
+hand-started run on `master`. Start it from inside the checkout you mean to
+publish, so a run cannot land on a sibling by accident — this one publishes
+<https://hybertius.github.io/Acta-Diurna/>:
 
-*(Dated 2026-12-22: a second sibling,
-[Acta-Three](https://github.com/hybertius/Acta-Three), is a SHA-256 repository
-published at <https://hybertius.github.io/Acta-Three/> under the `acta-three.`
-prefix. Git cannot carry commits between different object formats, so work moves as
-patches with signed chain links, and the master public log chain is held there. All
-three remain one app in three places, not three piles in one browser: a browser
-namespaces storage by origin, and GitHub Pages serves all three from the same one, so
-the prefixes are what keep them apart.)*
+```
+gh workflow run publish-static.yml --ref master
+```
 
 ## Reliability checks
 
-Three suites, all `node --test` on Node 24 with no dependency install, running the
+Five suites, all `node --test` on Node 24 with no dependency install, running the
 application logic in isolated browser-like contexts that share storage and a lock
-queue.
+queue. Run them for the live count rather than trusting a number written here:
 
-*(Dated 2026-12-22: five suites now. `node --test tests/linkChain.test.mjs` covers the
-signed link format — that a verifier trusts only the public keys it is given, and that
-a rewritten earlier link breaks the chain rather than quietly passing.
-`node --test tests/publicLogs.test.mjs` covers what a public log bundle must satisfy
-and what the release gate refuses. Both run the same way, with no install step.)*
+```
+node --test tests/reliability.test.mjs
+node --test tests/stoneDrift.test.mjs
+node --test tests/goneSource.test.mjs
+node --test tests/linkChain.test.mjs
+node --test tests/publicLogs.test.mjs
+```
 
-`node --test tests/reliability.test.mjs` covers storage and backup round-trips,
-locale catalogue parity, draft and selection preservation, and the publish guard —
-87 cases as of 2026-12-20, run the command for the live count. Private writes happen
-under same-origin Web Locks; if locking is unavailable, saves stop with a warning
-rather than risk overwriting another tab.
-
-`node --test tests/stoneDrift.test.mjs` covers the kept-stone comparison: agreement
-shows nothing, drift shows the older words beside the note in both interface
-languages, a stone you wrote yourself is never marked, and an export and restore
-round trip keeps the note without a format change — 6 cases.
-
-`node --test tests/goneSource.test.mjs` covers a kept stone whose source page is
-gone: the stone keeps its words and says the page is no longer in the archive in
-both interface languages, is not drawn as drift, survives an export and restore,
-and keeping and saving still work beside it — 7 cases.
+- `reliability` covers storage and backup round-trips, locale catalogue parity,
+  draft and selection preservation, and the publish guard. Private writes happen
+  under same-origin Web Locks; if locking is unavailable, saves stop with a warning
+  rather than risk overwriting another tab.
+- `stoneDrift` covers the kept-stone comparison: agreement shows nothing, drift
+  shows the older words beside the note in both interface languages, a stone you
+  wrote yourself is never marked, and an export and restore round trip keeps the
+  note without a format change.
+- `goneSource` covers a kept stone whose source page is gone: the stone keeps its
+  words and says so in both interface languages, is not drawn as drift, survives an
+  export and restore, and keeping and saving still work beside it.
+- `linkChain` covers the signed link format — that a verifier trusts only the public
+  keys it is given, and that a rewritten earlier link breaks the chain rather than
+  quietly passing.
+- `publicLogs` covers what a public log bundle must satisfy and what the release
+  gate refuses.
 
 A standing cross-surface browser pass lives in
-[docs/browser-smoke-checks.md](docs/browser-smoke-checks.md) — run it against a local
-server, never the published site.
-
-*(Dated note, 2026-12-22: "never the published site" became **Ask** at Sloth's
-word — browser checks on a published site are welcome when he asks or in a
-routine operation, and after asking first otherwise. Still never into a real
-pile.)*
+[docs/browser-smoke-checks.md](docs/browser-smoke-checks.md). Run it against a local
+server on a fresh port or in a private browser profile. Browser checks on a
+published site are welcome when Sloth asks for them or as part of a routine
+operation, and after asking first otherwise — and never into a real pile.
 
 ## Project structure
 
 - `src/` — markup, styles and ES-module scripts
 - `assets/` — images, icons and other static assets
 - `tools/` — local-only build helpers (not published)
-- `tests/` — the Node suites: reliability, stone drift and gone source
-  *(dated 2026-12-22: and link chain and public logs — five suites)*
+- `tests/` — the five Node suites
 - `docs/` — product and design decisions, dated snapshots and retired documents
 - `Older Builds/` — runnable preserved snapshots, each with its own notes, plus
   `Older Docs/` for guides the current app retired
@@ -221,25 +258,29 @@ pile.)*
 
 - [Acta Diurna — a front for the Cairns](<docs/Acta Diurna - Cairns front.md>) —
   this iteration's intent, implemented behaviour and localisation direction.
+- [public-logs.md](docs/public-logs.md) — how the public log surface works: the
+  consent gate, what a browser re-verifies on its own, withdrawal by payload, and
+  what the chain deliberately does not prove.
 - Dated snapshots: [2026-12-16](docs/state-2026-12-16.md) and
   [2026-12-17](docs/state-2026-12-17.md), kept beside the earlier notes.
 - [exploration-2026-12-19.md](docs/exploration-2026-12-19.md) — decisions through the
   planner and backup work.
 - [reader-routes.md](docs/reader-routes.md) — why the routes between the four
   surfaces are shaped the way they are.
-- [public-logs.md](docs/public-logs.md) — how the public log surface works: the
-  consent gate, what a browser re-verifies on its own, withdrawal by payload, and
-  what the chain deliberately does not prove.
 - [campfire-draft.md](docs/campfire-draft.md) and
   [user-feedback.md](docs/user-feedback.md).
 - **Retired READMEs** live in `docs/Readme Iterations/`, the most recent being
-  [README-2026-12-21.md](<docs/Readme Iterations/README-2026-12-21.md>). This README
+  [README-2026-12-26.md](<docs/Readme Iterations/README-2026-12-26.md>). This README
   supersedes it; the archive is kept as a record of how the reasoning evolved —
   something to see, not something to measure value against.
 - **Superseded guides** from the training planner live in
   `Older Builds/Older Docs/`, where
   [that folder's notes](<Older Builds/Older Docs/README.md>) say what each file
   recorded and which current document replaces it.
+
+`AGENTS.md` at the repository root carries the plain facts an agent needs at
+session start, including the dated notes on the public log surface and on the
+Harbour repository that sits beside these surfaces.
 
 Milestone 1 intentionally excludes reminders, real calendar integration, accounts,
 analytics and machine-learning recommendations.

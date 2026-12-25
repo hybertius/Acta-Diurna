@@ -84,6 +84,22 @@ short version of what changed here.)*
   `src/public-logs-notice.html` (the notice, at `v1.1`). A `nav` row after
   `</main>` in `src/index.html` offers both links, with relative `href`s because
   `tests/reliability.test.mjs` matches them against packaged filenames.
+  - *(Dated 2026-12-25, later: that `nav` row now sits inside a static
+    `<footer class="page-footer site-footer">` after `</main>`, above the closing
+    line, and `renderFooter()` is gone from `src/scripts/app.js`. The closing line
+    is static HTML carrying `id="site-closing-line"`, which `render()` rewrites
+    from `app.footer`. Through `document.getElementById` deliberately, not
+    `querySelector`: the reliability harness's `querySelector` falls through to the
+    status element for any selector it does not recognise, so a footer lookup that
+    way would overwrite every `tab.status.textContent` assertion on each render.
+    The two `href`s are unchanged — still relative, still matched against packaged
+    filenames. A visitor's phone walk prompted the move: at 390 px the body's row
+    flex gave the pile about 248 px while the right side sat empty, so `body` is a
+    column now and `.app` fills it with `flex: 1 0 auto` in place of its own
+    `min-height: 100vh`. The empty pile's one button reads `pile.readExcerpt`
+    rather than `back.home`, which stays where someone really is going back. The
+    harness grew by three lines, so the render test and parity test references
+    above now sit at `:193` and `:544`.)*
 - Four data files came with them: `src/public-logs.chain.json` (a pure array of
   bare `log-entry` links), `src/public-logs.payloads.json`,
   `src/public-chain-keys.json` and `src/public-logs-config.json`.
@@ -96,6 +112,69 @@ short version of what changed here.)*
 - `src/scripts/app.js`, `locale.js`, `domain.js`, `weekly-summary.js` and
   `src/styles/` are unchanged by this work, which is why visitors' screens stayed
   as they were. Published by the manual run `51103716296` on `199f1bd`.
+
+*(Dated 2026-12-25: a **Harbour** repository exists beside these surfaces, at
+<https://github.com/hybertius/L.O.R.E-Harbour> — private, Pages disabled, documents
+only, nothing built or pushed. Its `docs/harbour-ticket.md` is a working document,
+not a spec, and it changes no line of this app. Two of its conclusions concern this
+repository: an arrival is **one entry stamp with no exit record**, because the door
+receives nothing — no visitor text, file or key, and no visitor key ever approaches
+a trust map — and a stamp is **a point on a visitor's own journey**, not an
+attribute of a harbour, so nothing here becomes a timeline or a measure of anyone.
+Acta's own logic was the source for that shape and is quoted here with file-and-line
+references rather than restated: `app.js:486`–`:497` is why a port that holds
+nothing keeps a visitor free to bring earlier writing back, and `link-chain.js:11`
+is why a harbour `kind` is a deliberate extension of the grammar rather than a free
+value. This repository is SHA-1, so anything arriving from the Harbour travels as
+patch content copied from blob output, never as a ref. Sloth's sentence for the
+surface, which no code carries: "This is not a replacement model or philosophy. It's
+an invitation to inspect oneself and share.")*
+
+*(Dated 2026-12-25, later the same day: the note above is superseded on three of its
+four facts. The Harbour is **public and pushed** — branch `main`, three commits, level
+with `origin`. GitHub Pages is still disabled. And it is no longer documents only. What
+still holds: an arrival is one entry stamp with no exit record, and a stamp is a point
+on a visitor's own journey.
+
+- **The door is built.** `mcp/door.mjs` is a hand-rolled stdio JSON-RPC server written
+  against MCP revision **2026-07-28**, serving `server/discover`, `tools/list` and
+  `tools/call`, and refusing a legacy `initialize` with `-32601`. One tool,
+  `take-ticket`, empty input schema. It is registered on this machine in
+  `~/.qoder/settings.json` and appears in a session as the `harbour-door` server.
+- **The door does no crypto.** It reads a pre-signed stack and six ticket files at
+  startup and hands out copies from an in-memory counter; restarts re-hand copies, on
+  purpose. An empty stack answers "Leaving with nothing is a complete visit", not an
+  error. It also hands an arriving visitor a `resource_link` to
+  <https://hybertius.github.io/Acta-Diurna/> — this app is the harbour's landing.
+- **Nothing taken today verifies anywhere else.** `scratch/` is gitignored: the stack
+  and its public key are local only, minted by `tools/pre-sign-stack.mjs` on an
+  ephemeral in-memory Ed25519 key whose private half is never written. No visitor key
+  approaches a trust map.
+- **This repository's grammar is unchanged.** `src/scripts/link-chain.js:11` still
+  holds `code-transfer` and `log-entry`. The spike used a fifth, spike-local copy
+  (`tools/harbour-grammar.mjs`) with `entry-ticket` added, and measured that the
+  canonical grammar refuses to sign that kind and the machine push guard rejects it
+  with "invalid kind".
+- **The M1 gate reaches in here.** Before any stamped chain is published, four one-line
+  commits move as one act — `src/scripts/link-chain.js:11` in each of the three Acta
+  repositories plus `~/.qoder/hooks/link-chain-verify.mjs:7` — because **no marker
+  lifts chain verification**. Until then an `entry-ticket` inside a `*.chain.json` is a
+  guard failure, not a feature. The 2026-12-25 visitor pass did not touch it.
+- Open at M0, as properties rather than chores: the signing key, and the chain home —
+  the Harbour repository, or `Acta-Three` beside the master log chain. Five documents
+  now sit under the Harbour's `docs/`: `harbour-ticket.md`, `mcp-entrance.md`,
+  `entrance-milestones.md`, `observations-template.md` and `index.md`. Read them there;
+  they are not restated here.
+- The port order the Harbour document records: built in `Acta Diurnas`, carried to live
+  `Acta Diurna`, then to `Acta-Three` as patch content. This repository is SHA-1, so
+  harbour content still arrives as patch bytes copied from blob output, never as a
+  ref.
+- The Harbour's `harbour-ticket.md` §14 queues README changes in these repositories
+  and defers them with its code. The 2026-12-26 retire-and-re-base of all three
+  READMEs did not apply them, and no visitor-facing harbour text was added — Sloth's
+  call for this pass. One queued item is worth naming because a reader would notice
+  it: the pile's "two ways out" stays two, since the third way is not defined
+  anywhere yet.)*
 
 ## Publishing
 

@@ -36,6 +36,7 @@ const landings = [
 const mainScreens = ["home", "pile", "write", "paths", "planner", "fire"];
 const appRoot = document.querySelector("#app");
 const statusRegion = document.querySelector("#app-status");
+const closingLine = document.getElementById("site-closing-line");
 let startupStorageWarning = null;
 let startupActivitiesWarning = null;
 let startupStonesWarning = null;
@@ -766,10 +767,6 @@ function renderCairnMark() {
   </svg>`;
 }
 
-function renderFooter() {
-  return `<footer class="page-footer"><span>Acta Diurna</span><span>${t("app.footer")}</span></footer>`;
-}
-
 function navigate(screen, { replace = false } = {}) {
   refreshStoredState();
   state.removingStoneId = null;
@@ -992,7 +989,7 @@ function renderHomeScreen() {
           </article>
         </aside>
       </div>
-    </section>${renderFooter()}
+    </section>
   `;
   appRoot.dataset.screen = "home";
 }
@@ -1048,10 +1045,10 @@ function renderPileScreen() {
           </div>
           ${state.removingStoneId === stone.id ? `<div class="stone-removal" role="group" aria-label="${escapeHtml(t("pile.removeQuestion"))}"><p>${escapeHtml(t("pile.removePrompt"))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-removal">${escapeHtml(t("pile.keep"))}</button><button class="text-action" type="button" data-action="confirm-removal">${escapeHtml(t("pile.confirmRemove"))}</button></div></div>` : ""}
         </article>`;
-      }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>${escapeHtml(t("pile.emptyTitle"))}</h3><p>${escapeHtml(t("pile.emptyFirst"))}<br>${escapeHtml(t("pile.emptyLast"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))} <span aria-hidden="true">→</span></button></div>`}
+      }).join("")}</div>` : `<div class="pile-empty">${renderCairnMark()}<h3>${escapeHtml(t("pile.emptyTitle"))}</h3><p>${escapeHtml(t("pile.emptyFirst"))}<br>${escapeHtml(t("pile.emptyLast"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("pile.readExcerpt"))} <span aria-hidden="true">→</span></button></div>`}
       <div class="privacy-note"><p>${escapeHtml(t("pile.storageNote"))}</p>${state.stones.length ? `<button class="quiet-action" type="button" data-action="export-stones">${escapeHtml(t("action.export"))}</button>` : ""}</div>
       ${renderBackup()}
-    </section>${renderFooter()}
+    </section>
   `;
   appRoot.dataset.screen = "pile";
 }
@@ -1075,7 +1072,7 @@ function renderWriteScreen() {
         ${state.draftCheckpoint ? `<p class="prototype-note">${escapeHtml(t("write.checkpointStatus", { date: formatDate(new Date(state.draftCheckpoint.savedAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }))}</p>` : ""}
         <div class="form-actions"><button class="solid-action" type="submit" ${!state.draft.trim() || !stonesReadable ? "disabled" : ""}>${escapeHtml(t("write.save"))}</button><button class="text-action" type="button" data-action="navigate" data-screen="home">${escapeHtml(t("back.home"))}</button></div>
       </form>
-    </section>${renderFooter()}
+    </section>
   `;
   appRoot.dataset.screen = "write";
 }
@@ -1096,7 +1093,7 @@ function renderPathsScreen() {
           <article><p class="eyebrow">${escapeHtml(t("paths.mountainEyebrow"))}</p><h3>${escapeHtml(t("paths.mountainTitle"))}</h3><p>${escapeHtml(t("paths.mountainText"))}</p><p class="prototype-note">${escapeHtml(t("paths.mountainNote"))}</p><button class="text-action" type="button" data-action="navigate" data-screen="pile">${escapeHtml(t("paths.toPile"))} <span aria-hidden="true">→</span></button></article>
         </div>
       </div>
-    </section>${renderFooter()}
+    </section>
   `;
   appRoot.dataset.screen = "paths";
 }
@@ -1123,7 +1120,7 @@ function renderFireScreen() {
       </div>
       ${state.clearingFire && state.fireLogs.length ? `<div class="fire-removal" role="group" aria-label="${escapeHtml(t("fire.clearQuestion"))}"><p>${escapeHtml(t("fire.clearPrompt"))}</p><div class="form-actions"><button class="quiet-action" type="button" data-action="cancel-fire-clear">${escapeHtml(t("fire.keepLog"))}</button><button class="text-action" type="button" data-action="confirm-fire-clear">${escapeHtml(t("fire.confirmClear"))}</button></div></div>` : `<div class="privacy-note"><p>${escapeHtml(t("fire.storageNote"))}</p>${state.fireLogs.length ? `<button class="quiet-action" type="button" data-action="clear-fire">${escapeHtml(t("fire.clear"))}</button>` : ""}</div>`}
       <p class="prototype-note">${escapeHtml(t("fire.windowNote", { days: FIRE_WINDOW_DAYS }))}</p>
-    </section>${renderFooter()}
+    </section>
   `;
   appRoot.dataset.screen = "fire";
 }
@@ -1205,7 +1202,7 @@ function renderPlannerScreen() {
         <div class="form-actions"><button class="solid-action" type="submit" aria-describedby="plan-help" ${disabled || !draft.title.trim() || !draft.date ? "disabled" : ""}>${t("plan.save")}</button><button class="quiet-action" type="button" data-action="keep-activity" ${!activitiesReadable || !draft.title.trim() || isActivityKept() ? "disabled" : ""}>${t(isActivityKept() ? "activity.kept" : "activity.keep")}</button></div>
       </form>
       ${renderSavedActivities()}${renderSavedPlans()}${renderBackup()}
-    </section>${renderFooter()}
+    </section>
   `;
   appRoot.dataset.screen = "planner";
 }
@@ -1227,6 +1224,7 @@ function render() {
     case "planner": renderPlannerScreen(); break;
     default: throw new Error(`Unknown screen: ${state.screen}`);
   }
+  if (closingLine) closingLine.textContent = t("app.footer");
   renderedTimeContext = getTimeContext();
   window.history.replaceState({ screen: state.screen }, "", `#${state.screen}`);
   if (state.screen === "planner" && ["title", "date", "time", "notes"].includes(planField)) {

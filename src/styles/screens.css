@@ -1,6 +1,6 @@
 .app {
   width: min(100%, 1120px);
-  min-height: 100vh;
+  flex: 1 0 auto;
   margin-inline: auto;
   padding: 0 56px;
   background: var(--colour-canvas);
@@ -138,6 +138,10 @@ h2 {
 .pile-invitation .cairn-mark { width: 30px; height: 36px; flex-basis: 30px; color: var(--colour-selection); }
 .pile-invitation h3 { font-size: 22px; }
 .page-footer { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; margin: 56px 0 0; padding: 24px 0 28px; border-top: 1px solid var(--colour-border-default); color: var(--colour-text-muted); font-size: 11px; letter-spacing: .3px; }
+.page-footer.site-footer { width: min(100%, 1120px); flex: none; margin: 56px auto 0; padding: 24px 56px 28px; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; }
+.footer-links a { display: inline-flex; align-items: center; min-height: 44px; }
+.footer-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 24px; }
 
 .reading-screen { padding: 52px 0 12px; }
 .page-title-row { display: flex; gap: 24px; justify-content: space-between; align-items: center; }
@@ -271,6 +275,7 @@ h2 {
   .day-plan { border-right: 0; border-bottom: 1px solid var(--colour-border-default); padding: 4px 0 22px; }
   .pile-invitation { padding-top: 24px; }
   .page-footer { margin-top: 36px; font-size: 12px; }
+  .page-footer.site-footer { margin-top: 36px; padding-inline: 22px; }
   .reading-screen { padding-top: 36px; }
   h2 { font-size: 36px; letter-spacing: -1px; }
   .page-title-row { flex-direction: column; align-items: flex-start; gap: 18px; }

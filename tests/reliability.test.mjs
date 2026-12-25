@@ -79,11 +79,12 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
   };
   const dispatchApp = (name, event) => Promise.all((appEvents.get(name) ?? []).map((listener) => listener(event)));
   const status = new Element();
+  const closingLine = new Element();
   const metadata = new Element();
   const document = {
     documentElement: new Element(), body: new Element(), activeElement: null, visibilityState: "visible",
     querySelector: (selector) => selector === "#app" ? root : selector === 'meta[name="description"]' ? metadata : status,
-    getElementById: () => null,
+    getElementById: (id) => id === "site-closing-line" ? closingLine : null,
     createElement: () => {
       const element = new Element();
       element.click = () => {
@@ -128,7 +129,7 @@ function openTab(browser, initialTime = "2026-12-07T09:00:00") {
     return dispatchApp("submit", { target: form, preventDefault() {} });
   }
   return Object.assign(tab, {
-    root, status, errors, globals,
+    root, status, closingLine, errors, globals,
     setTime(value) { now = new Date(value).getTime(); },
     click(action, dataset = {}) { return dispatchApp("click", { target: new Element({ action, ...dataset }) }); },
     submit(text) { return submit("stone-form", { text }); },
@@ -197,6 +198,7 @@ for (const locale of ["en", "sv"]) {
       tab.show(screen);
       assert.doesNotMatch(tab.root.innerHTML, /\b(?:planner|plan|plans|backup|week|notice|warning)\.[A-Za-z]|\{(?:count|title|date|time)\}/);
     }
+    assert.equal(tab.closingLine.textContent, tab.t("app.footer"));
     assert.equal(tab.formatTime("16:30"), "16:30");
   });
 }
