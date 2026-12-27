@@ -8,7 +8,7 @@ export const LINK_SCHEMA = "acta-chain-link/1";
 export const GENESIS_PREV = "0".repeat(64);
 
 const HEX64 = /^[0-9a-f]{64}$/;
-const KINDS = new Set(["code-transfer", "log-entry"]);
+const KINDS = new Set(["code-transfer", "log-entry", "entry-ticket"]);
 
 function toBytes(data) {
   if (typeof data === "string") return new TextEncoder().encode(data);

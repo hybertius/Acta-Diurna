@@ -155,6 +155,14 @@ on a visitor's own journey.
   (`tools/harbour-grammar.mjs`) with `entry-ticket` added, and measured that the
   canonical grammar refuses to sign that kind and the machine push guard rejects it
   with "invalid kind".
+  - *(Dated note, 2026-12-27 — the M1 act landed: `entry-ticket` is in `KINDS` at
+    `src/scripts/link-chain.js:11` now, moved as one coordinated act with the
+    other two Acta copies and the on-disk hook file
+    (`~/.qoder/hooks/link-chain-verify.mjs:7`). The sentence above stands as the
+    record of the hour it described. All five suites green (117/117), and an
+    end-to-end loop signed an `entry-ticket` link in this grammar and verified it
+    through the live hook (5/5). Landed local and unpushed — pushing this copy,
+    the others, and any stamped chain stay separately gated, Sloth's word each.)*
 - **The M1 gate reaches in here.** Before any stamped chain is published, four one-line
   commits move as one act — `src/scripts/link-chain.js:11` in each of the three Acta
   repositories plus `~/.qoder/hooks/link-chain-verify.mjs:7` — because **no marker
